@@ -26,6 +26,9 @@ RUN python -c "from huggingface_hub import hf_hub_download; hf_hub_download('BAA
 # Copy codebase and pre-built vector indices
 COPY . .
 
+# Prepare bundled passages before Render's startup port deadline begins.
+RUN HF_HUB_OFFLINE=1 python -c "from api.dependencies import get_document_service; service = get_document_service(); changed = service.normalize_existing_chunks(); changed and service.rebuild_indices()"
+
 # Ensure storage directories exist and configure dedicated non-root application user
 RUN mkdir -p data/documents data/indices \
     && groupadd -r perfusion && useradd -r -g perfusion -d /app -s /sbin/nologin perfusion \

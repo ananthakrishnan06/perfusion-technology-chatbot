@@ -93,5 +93,5 @@ Vercel will give you a live production URL:
 4. Verify past conversation histories load and sync with your Neon cloud database!
 
 
-The Render backend has a 512 MB RAM budget. Embedding inference uses one passage per batch and runs one batch at a time. Keep cross-encoder reranking disabled for this instance. Existing passages are split to fit the embedding tokenizer during startup, which can make the first startup after this update take longer while the search index rebuilds. Measure container memory during uploads and simultaneous requests before increasing concurrency.
+The Render backend has a 512 MB RAM budget. Embedding inference uses one passage per batch and runs one batch at a time. Keep cross-encoder reranking disabled for this instance. Bundled passages are split and their search index is prepared during the Docker build, before Render starts its port scan. The application retains startup recovery for missing or inconsistent indexes. Measure container memory during uploads and simultaneous requests before increasing concurrency.
 
