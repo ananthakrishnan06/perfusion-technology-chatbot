@@ -241,6 +241,7 @@ class ChatService:
             exam_config=exam_config
         )
         chat_response.conversation_id = conv_id
+        self.add_citation_modules(chat_response.citations)
         if exam_config:
             chat_response.exam_marks = exam_config.marks
             chat_response.target_words = exam_config.target_words
@@ -250,7 +251,7 @@ class ChatService:
             try:
                 import threading
                 citations_dump = [c.model_dump() if hasattr(c, "model_dump") else c.dict() for c in chat_response.citations]
-                self.conversation_service.add_turn(
+                saved, save_status = self.conversation_service.add_turn(
                     conversation_id=conv_id,
                     user_id=user_id,
                     user_content=clean_q,
@@ -258,6 +259,9 @@ class ChatService:
                     citations=citations_dump,
                     grounded=chat_response.grounded
                 )
+                if not saved:
+                    logger.warning("Chat turn could not be saved (%s)", save_status)
+                    return chat_response
                 # Run memory extraction in a lightweight background thread to avoid delaying response delivery
                 threading.Thread(
                     target=self.conversation_service.extract_and_memorize,
@@ -267,7 +271,6 @@ class ChatService:
             except Exception as e:
                 logger.error(f"Failed to persist chat turn in PostgreSQL: {e}")
 
-        self.add_citation_modules(chat_response.citations)
         return chat_response
 
     def add_citation_modules(self, citations):
@@ -377,7 +380,6 @@ class ChatService:
             }
             yield f"data: {json.dumps(meta)}\n\n"
             yield f"data: {json.dumps({'type': 'token', 'content': greeting_reply})}\n\n"
-            yield f"data: {json.dumps({'type': 'done', 'answer': greeting_reply})}\n\n"
 
             if is_db_configured() and conv_id and user_id:
                 try:
@@ -391,6 +393,7 @@ class ChatService:
                     )
                 except Exception as e:
                     logger.error(f"Failed to persist greeting turn: {e}")
+            yield f"data: {json.dumps({'type': 'done', 'answer': greeting_reply, 'citations': [], 'grounded': True})}\n\n"
             return
 
         search_query = self.answer_generator.contextualize_query(
@@ -480,12 +483,11 @@ class ChatService:
                     yield f"data: {json.dumps({'type': 'error', 'error': 'Failed to generate clinical answer. Please try again.'})}\n\n"
                     return
 
-        complete_text = "".join(full_raw_answer)
-        if not complete_text.strip():
+        cleaned_answer = clean_generated_answer("".join(full_raw_answer))
+        if not cleaned_answer.strip():
             yield f"data: {json.dumps({'type': 'error', 'error': 'Generated answer was empty. Please try again.'})}\n\n"
             return
 
-        cleaned_answer = clean_generated_answer(complete_text)
         insufficient = (
             not retrieved_chunks
             or INSUFFICIENT_EVIDENCE_PHRASE.lower() in cleaned_answer.lower()
@@ -496,12 +498,9 @@ class ChatService:
         self.add_citation_modules(citations)
         citations_dump = [c.model_dump() for c in citations]
 
-        yield f"data: {json.dumps({'type': 'done', 'answer': cleaned_answer, 'citations': citations_dump, 'grounded': not insufficient, 'insufficient_evidence': insufficient})}\n\n"
-
-        # Background async persistence to PostgreSQL
         if is_db_configured() and conv_id and user_id:
             try:
-                self.conversation_service.add_turn(
+                saved, save_status = self.conversation_service.add_turn(
                     conversation_id=conv_id,
                     user_id=user_id,
                     user_content=clean_q,
@@ -509,13 +508,18 @@ class ChatService:
                     citations=citations_dump,
                     grounded=not insufficient
                 )
-                threading.Thread(
-                    target=self.conversation_service.extract_and_memorize,
-                    args=(conv_id, user_id, clean_q, cleaned_answer),
-                    daemon=True
-                ).start()
+                if saved:
+                    threading.Thread(
+                        target=self.conversation_service.extract_and_memorize,
+                        args=(conv_id, user_id, clean_q, cleaned_answer),
+                        daemon=True
+                    ).start()
+                else:
+                    logger.warning("Streamed chat turn could not be saved (%s)", save_status)
             except Exception as e:
                 logger.error(f"Failed to persist stream turn: {e}")
+
+        yield f"data: {json.dumps({'type': 'done', 'answer': cleaned_answer, 'citations': citations_dump, 'grounded': not insufficient, 'insufficient_evidence': insufficient})}\n\n"
 
     def transcribe_audio(self, file_bytes: bytes, filename: str = "audio.webm") -> str:
         """Transcribe client microphone audio using Groq Whisper model."""

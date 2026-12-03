@@ -3,6 +3,44 @@ from unittest.mock import MagicMock
 import pytest
 
 
+@pytest.mark.parametrize("question", ["Hello", "What is ECMO?"])
+def test_stream_saves_turn_before_done(test_client, monkeypatch, question):
+    from api.dependencies import get_container
+    from schemas.chat import ChatRequest
+
+    service = get_container().chat_service
+    monkeypatch.setattr(service.answer_generator, "stream_answer", lambda **kwargs: iter(["Test answer."]))
+    monkeypatch.setattr(service.conversation_service, "extract_and_memorize", lambda *args: None)
+    user_id = "test_user_sub"
+    stream = service.stream_question(ChatRequest(question=question), user_id=user_id)
+    try:
+        meta = json.loads(next(stream)[6:])
+        for frame in stream:
+            event = json.loads(frame[6:])
+            if event["type"] == "done":
+                break
+        else:
+            pytest.fail("Missing completion frame")
+    finally:
+        stream.close()
+
+    conversation, status = service.conversation_service.get_conversation(meta["conversation_id"], user_id)
+    assert status == "ok"
+    assert [message["content"] for message in conversation["messages"]] == [question, event["answer"]]
+
+
+def test_late_turn_does_not_recreate_deleted_history(test_client):
+    from api.dependencies import get_container
+
+    service = get_container().chat_service.conversation_service
+    user_id = "test_user_sub"
+    conversation = service.create_conversation(user_id, "Test chat")
+    conversation_id = conversation["id"]
+    assert service.delete_conversation(conversation_id, user_id) == (True, "ok")
+    assert service.add_turn(conversation_id, user_id, "Question", "Late reply") == (False, "not_found")
+    assert service.get_conversation(conversation_id, user_id) == (None, "not_found")
+
+
 def test_short_streamed_answer_does_not_trigger_sync_fallback(test_client, monkeypatch):
     from api.dependencies import get_container
     generator = get_container().answer_generator

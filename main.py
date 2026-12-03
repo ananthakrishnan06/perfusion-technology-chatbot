@@ -47,6 +47,10 @@ async def lifespan(app: FastAPI):
     if db_ready:
         from storage.knowledge_archive import restore_library
         restore_library(container.document_service)
+    chunk_ids = {chunk.chunk_id for chunk in container.metadata_store.get_all_chunks()}
+    if chunk_ids != container.vector_store.chunk_id_set or len(chunk_ids) != container.vector_store.total_vectors:
+        logger.warning("Knowledge metadata and vector index differ. Rebuilding search indexes.")
+        container.document_service.rebuild_indices()
     yield
     logger.info(f"Shutting down {settings.APP_NAME}...")
 
@@ -86,7 +90,8 @@ async def add_security_and_cache_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    microphone = "self" if request.url.path.startswith("/app/") else ""
+    response.headers["Permissions-Policy"] = f"camera=(), microphone=({microphone}), geolocation=()"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com https://accounts.google.com; "

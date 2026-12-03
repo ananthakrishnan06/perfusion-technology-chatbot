@@ -95,6 +95,31 @@ def test_faiss_vector_store(tmp_path):
     assert results_reloaded[0][0] == "id_dim0"
 
 
+def test_scoped_vector_search_finds_match_below_global_cutoff(tmp_path):
+    store = FAISSVectorStore(dimension=2, index_dir=tmp_path)
+    closer_ids = [f"other_document_{i}" for i in range(6)]
+    vectors = np.array([[1, 0]] * len(closer_ids) + [[0, 1]], dtype=np.float32)
+    store.add_vectors([*closer_ids, "selected_document"], vectors)
+
+    assert store.search(vectors[:1], top_k=1, allowed_chunk_ids={"selected_document"}) == [
+        ("selected_document", 0.0)
+    ]
+
+
+def test_startup_rebuilds_missing_vectors(temp_test_env, sample_perfusion_pdf_bytes):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    container = temp_test_env["container"]
+    container.document_service.process_pdf_file(sample_perfusion_pdf_bytes, "manual.pdf")
+    chunks = container.metadata_store.get_all_chunks()
+    assert chunks
+    container.vector_store.clear()
+
+    with TestClient(app):
+        assert container.vector_store.chunk_id_set == {chunk.chunk_id for chunk in chunks}
+
+
 def test_bm25_keyword_search(sample_test_chunks):
     """Test BM25 keyword search with medical terms and acronyms."""
     bm25 = BM25KeywordSearch()

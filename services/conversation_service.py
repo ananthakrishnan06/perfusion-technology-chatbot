@@ -64,7 +64,7 @@ class ConversationService:
         """
         Check ownership of a conversation.
         Returns:
-            'ok'        -> Conversation exists and belongs to user (or unowned legacy claimed)
+            'ok'        -> Conversation exists and belongs to user
             'forbidden' -> Conversation belongs to a different user
             'not_found' -> Conversation does not exist
         """
@@ -75,7 +75,7 @@ class ConversationService:
             conv = session.query(Conversation).filter(Conversation.id == conversation_id).first()
             if not conv:
                 return "not_found"
-            if conv.user_id and conv.user_id != user_id:
+            if conv.user_id != user_id:
                 return "forbidden"
             return "ok"
         except Exception as e:
@@ -180,7 +180,7 @@ class ConversationService:
         if not session:
             return False, "db_unavailable"
         try:
-            conv = session.query(Conversation).filter(Conversation.id == conversation_id).first()
+            conv = session.query(Conversation).filter(Conversation.id == conversation_id).with_for_update().first()
             if not conv:
                 return False, "not_found"
             if conv.user_id != user_id:
@@ -213,22 +213,13 @@ class ConversationService:
         if not session:
             return False, "db_unavailable"
         try:
-            conv = session.query(Conversation).filter(Conversation.id == conversation_id).first()
+            conv = session.query(Conversation).filter(Conversation.id == conversation_id).with_for_update().first()
             if not conv:
-                conv = Conversation(
-                    id=conversation_id,
-                    user_id=user_id,
-                    title=user_content[:60] + "..." if len(user_content) > 60 else user_content
-                )
-                session.add(conv)
-                session.flush()
-            else:
-                if conv.user_id and conv.user_id != user_id:
-                    return False, "forbidden"
-                if not conv.user_id:
-                    conv.user_id = user_id
-                if conv.title == "New Perfusion Inquiry":
-                    conv.title = user_content[:60] + "..." if len(user_content) > 60 else user_content
+                return False, "not_found"
+            if conv.user_id != user_id:
+                return False, "forbidden"
+            if conv.title == "New Perfusion Inquiry":
+                conv.title = user_content[:60] + "..." if len(user_content) > 60 else user_content
 
             user_msg = Message(
                 id=str(uuid.uuid4()),

@@ -29,6 +29,10 @@ function apiFetch(path, options = {}) {
 }
 
 let conversationFetchSeq = 0;
+let conversationLoadSeq = 0;
+let isConversationLoading = false;
+let activeChatRequest = null;
+let documentFetchSeq = 0;
 let loginLoadingInterval = null;
 
 function showLoginLoading(
@@ -92,20 +96,11 @@ function hideLoginLoading() {
 function setAuthenticatedUser(newUser) {
   hideLoginLoading();
   if (!newUser || !newUser.sub) return;
-  const previousSub = state.user ? state.user.sub : null;
-  const isDifferentUser = previousSub && previousSub !== newUser.sub;
-
+  if (state.user && state.user.sub !== newUser.sub) clearAuthenticatedUser();
   state.user = newUser;
   if (newUser.role === 'admin') {
     window.location.replace('/api/v1/admin/page');
     return;
-  }
-
-  if (isDifferentUser) {
-    // Clear in-memory & DOM state from previous account
-    state.currentConversationId = null;
-    state.chatHistory = [];
-    clearChat(false);
   }
 
   // Restore user-scoped conversation ID
@@ -114,6 +109,7 @@ function setAuthenticatedUser(newUser) {
 
   renderAuthUI();
   bypassLoginToGuest();
+  loadDocuments();
   loadConversationsList();
 }
 
@@ -128,6 +124,10 @@ function clearAuthenticatedUser() {
   }
 
   state.user = null;
+  documentFetchSeq++;
+  state.documents = [];
+  populateSourceFilters();
+  document.getElementById('documents-table-body')?.replaceChildren();
   state.currentConversationId = null;
   state.chatHistory = [];
 
@@ -306,23 +306,6 @@ function hideBackendLoading(connectedMsg = "Backend connected and ready!") {
 }
 
 async function refreshBackendData() {
-  // Query document counts
-  try {
-    const docRes = await apiFetch('/api/v1/documents', {
-      headers: getAuthHeaders()
-    });
-    if (docRes.ok) {
-      const docData = await docRes.json();
-      state.documents = docData.documents || [];
-      populateSourceFilters();
-      if (typeof loadDocuments === 'function') {
-        loadDocuments();
-      }
-    }
-  } catch (e) {
-    console.debug('Failed to load initial document count', e);
-  }
-
   // Refresh auth config
   try {
     if (typeof fetchAuthConfig === 'function') {
@@ -891,9 +874,17 @@ function stopVoiceInput() {
   setVoiceRecordingUI(false);
 }
 
+function cancelChatRequest() {
+  if (!activeChatRequest) return;
+  activeChatRequest.abort();
+  activeChatRequest = null;
+  state.isChatSending = false;
+  hideBackendLoading();
+}
+
 async function sendChatMessage() {
   if (isVoiceRecording) stopVoiceInput();
-  if (state.isChatSending) return;
+  if (state.isChatSending || isConversationLoading) return;
 
   const input = document.getElementById('chat-input');
   const query = input ? input.value.trim() : '';
@@ -903,6 +894,11 @@ async function sendChatMessage() {
   if (!chatMessages) return;
 
   state.isChatSending = true;
+  const request = new AbortController();
+  activeChatRequest = request;
+  const requestTimeout = setTimeout(() => {
+    request.abort(new Error('The reply took too long. Please try again.'));
+  }, 120000);
   state.currentCitations = [];
   input.value = '';
   input.style.height = 'auto';
@@ -938,13 +934,13 @@ async function sendChatMessage() {
   scrollChatToBottom();
   if (window.lucide) lucide.createIcons();
 
-  // If backend takes time (> 2s), show backend loading notice
+  // Keep the typing indicator visible while the server prepares the first event.
   const chatLoadingTimer = setTimeout(() => {
+    if (activeChatRequest !== request) return;
     const typingText = document.getElementById('chat-typing-text');
     if (typingText) {
-      typingText.textContent = "Backend is loading (~30s cloud server spin-up)... Formulating reply...";
+      typingText.textContent = 'Waiting for your reply…';
     }
-    showBackendLoading("Backend is loading...", "Cloud server is waking up from sleep (~30s). Your answer will stream as soon as it responds.");
   }, 2200);
 
   // 3. Format prompt with depth context
@@ -971,6 +967,7 @@ async function sendChatMessage() {
   try {
     const payloadHistory = (state.chatHistory || [])
       .filter(m => m && typeof m.content === 'string' && m.content.trim().length > 0)
+      .slice(-4)
       .map(m => ({
         role: (m.role === 'user' ? 'user' : 'assistant'),
         content: m.content.trim()
@@ -1024,8 +1021,10 @@ async function sendChatMessage() {
       streamRes = await apiFetch('/api/v1/chat/stream', {
         method: 'POST',
         headers: authHeaders,
+        signal: request.signal,
         body: JSON.stringify(payload)
       });
+      request.signal.throwIfAborted();
 
       if (streamRes.ok && streamRes.body) {
         clearTimeout(chatLoadingTimer);
@@ -1097,20 +1096,26 @@ async function sendChatMessage() {
           }
         };
 
-        while (!streamCompleted) {
-          const { done, value } = await reader.read();
-          if (done) break;
+        try {
+          while (!streamCompleted) {
+            const { done, value } = await reader.read();
+            request.signal.throwIfAborted();
+            if (done) break;
 
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/\r?\n\r?\n/);
-          buffer = lines.pop() || '';
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n\r?\n/);
+            buffer = lines.pop() || '';
 
-          for (const line of lines) {
-            parseSseLine(line);
+            for (const line of lines) {
+              parseSseLine(line);
+              if (streamCompleted) break;
+            }
           }
+        } finally {
+          reader.cancel().catch(() => {});
         }
 
-        if (buffer && buffer.trim()) {
+        if (!streamCompleted && buffer.trim()) {
           const remainingLines = buffer.split(/\r?\n/);
           for (const line of remainingLines) {
             parseSseLine(line);
@@ -1121,20 +1126,23 @@ async function sendChatMessage() {
           state.chatHistory.push({ role: 'user', content: query });
           state.chatHistory.push({ role: 'assistant', content: streamedAnswer });
           streamSucceeded = true;
+        } else if (streamedAnswer) {
+          throw new Error('The reply was interrupted. Please try again.');
         }
       }
     } catch (streamErr) {
-      if (streamCompleted && streamedAnswer.trim()) {
-        state.chatHistory.push({ role: 'user', content: query });
-        state.chatHistory.push({ role: 'assistant', content: streamedAnswer });
-        streamSucceeded = true;
-      } else {
-        console.warn('Streaming encountered issue, falling back to /ask:', streamErr);
-      }
+      request.signal.throwIfAborted();
+      if (streamErr.isStreamError || streamedAnswer) throw streamErr;
+      console.warn('Streaming encountered issue, falling back to /ask:', streamErr);
     }
 
     if (streamRes && streamRes.status >= 400 && streamRes.status < 500 &&
-        streamRes.status !== 404 && streamRes.status !== 405) {
+        (streamRes.status !== 404 || payload.conversation_id) && streamRes.status !== 405) {
+      if (streamRes.status === 404 && payload.conversation_id) {
+        state.currentConversationId = null;
+        state.chatHistory = [];
+        if (state.user?.sub) localStorage.removeItem(`perfusion_current_conv_id_${state.user.sub}`);
+      }
       throw await chatResponseError(streamRes);
     }
 
@@ -1149,8 +1157,10 @@ async function sendChatMessage() {
       const response = await apiFetch('/api/v1/chat/ask', {
         method: 'POST',
         headers: authHeaders,
+        signal: request.signal,
         body: JSON.stringify(payload)
       });
+      request.signal.throwIfAborted();
 
       clearTimeout(chatLoadingTimer);
       hideBackendLoading();
@@ -1160,6 +1170,7 @@ async function sendChatMessage() {
       }
 
       const data = await response.json();
+      request.signal.throwIfAborted();
       if (typeof data.answer !== 'string' || !data.answer.trim()) {
         throw new Error('No answer was received. Please try again.');
       }
@@ -1200,7 +1211,8 @@ async function sendChatMessage() {
     }
 
   } catch (err) {
-    clearTimeout(chatLoadingTimer);
+    if (activeChatRequest !== request) return;
+    if (request.signal.aborted) err = request.signal.reason;
     hideBackendLoading();
     typingIndicator.remove();
     assistantMsgEl.remove();
@@ -1226,9 +1238,14 @@ async function sendChatMessage() {
     `;
     chatMessages.appendChild(errorBubble);
   } finally {
-    state.isChatSending = false;
-    scrollChatToBottom();
-    if (window.lucide) lucide.createIcons();
+    clearTimeout(requestTimeout);
+    clearTimeout(chatLoadingTimer);
+    if (activeChatRequest === request) {
+      activeChatRequest = null;
+      state.isChatSending = false;
+      scrollChatToBottom();
+      if (window.lucide) lucide.createIcons();
+    }
   }
 }
 
@@ -1251,7 +1268,11 @@ async function clearChat(confirmFirst = true) {
     });
     if (!confirmed) return;
   }
+  conversationLoadSeq++;
+  isConversationLoading = false;
+  cancelChatRequest();
   state.chatHistory = [];
+  state.currentCitations = [];
   state.activeDocId = null;
   state.activeDocName = null;
   state.currentConversationId = null;
@@ -1516,7 +1537,9 @@ function checkAnswer(btn, selectedKey, correctKey, explanationId) {
 // ==========================================
 async function loadDocuments() {
   const tbody = document.getElementById('documents-table-body');
-  if (!tbody) return;
+  const userId = state.user?.sub;
+  if (!tbody || !userId) return;
+  const fetchSeq = ++documentFetchSeq;
 
   tbody.innerHTML = `
     <tr>
@@ -1533,6 +1556,7 @@ async function loadDocuments() {
     });
     if (!res.ok) throw new Error('Failed to fetch documents');
     const data = await res.json();
+    if (fetchSeq !== documentFetchSeq || state.user?.sub !== userId) return;
     state.documents = data.documents || [];
     populateSourceFilters();
 
@@ -1544,7 +1568,7 @@ async function loadDocuments() {
           </td>
         </tr>
       `;
-      return;
+      return true;
     }
 
     tbody.innerHTML = '';
@@ -1603,8 +1627,10 @@ async function loadDocuments() {
     });
 
     if (window.lucide) lucide.createIcons();
+    return true;
 
   } catch (err) {
+    if (fetchSeq !== documentFetchSeq || state.user?.sub !== userId) return;
     tbody.innerHTML = `
       <tr>
         <td colspan="5" class="py-6 text-center text-rose-600">
@@ -1682,8 +1708,7 @@ function populateSourceFilters() {
 }
 
 async function refreshLibrary() {
-  await loadDocuments();
-  showToastNotification('Clinical library refreshed', 'success');
+  if (await loadDocuments()) showToastNotification('Clinical library refreshed', 'success');
 }
 window.rebuildIndex = refreshLibrary;
 
@@ -1736,10 +1761,11 @@ function calculateBSAAndFlow() {
 // ==========================================
 
 async function checkBrowserSession() {
-  if (!state.user || document.visibilityState === 'hidden') return;
+  const user = state.user;
+  if (!user || document.visibilityState === 'hidden') return;
   try {
     const response = await apiFetch('/api/v1/auth/me');
-    if (response.status === 401) {
+    if (response.status === 401 && state.user === user) {
       clearAuthenticatedUser();
       openLoginScreen();
     }
@@ -2770,6 +2796,8 @@ function showDirectCitation(citation) {
 window.showDirectCitation = showDirectCitation;
 
 async function loadConversationSession(convId, autoClose = true, autoSwitch = true) {
+  const loadSeq = ++conversationLoadSeq;
+  isConversationLoading = true;
   try {
     if (autoSwitch) {
       switchView('chat');
@@ -2779,42 +2807,34 @@ async function loadConversationSession(convId, autoClose = true, autoSwitch = tr
     }
 
     const chatMessages = document.getElementById('chat-messages');
-    if (chatMessages && autoSwitch) {
-      chatMessages.innerHTML = `
-        <div class="py-16 text-center text-xs text-neutral-400 font-mono-code space-y-3">
-          <div class="inline-block animate-spin w-6 h-6 border-2 border-darktext border-t-transparent rounded-full"></div>
-          <p class="font-medium text-neutral-700">Loading conversation history...</p>
-        </div>
-      `;
-    }
-
     const res = await apiFetch(`/api/v1/conversations/${convId}`, {
-      headers: getAuthHeaders()
+      headers: getAuthHeaders(),
+      signal: AbortSignal.timeout(20000)
     });
+    if (loadSeq !== conversationLoadSeq) return;
     if (res.status === 401 || res.status === 403 || res.status === 404) {
-      // Clean up stale or inaccessible conversation ID
-      localStorage.removeItem('perfusion_current_conv_id');
-      if (state.user && state.user.sub) {
-        localStorage.removeItem(`perfusion_current_conv_id_${state.user.sub}`);
-      }
       if (state.currentConversationId === convId) {
-        state.currentConversationId = null;
+        clearChat(false);
       }
       if (res.status === 403) {
         showToastNotification('You do not have permission to access this conversation.', 'error');
-        clearChat(false);
       } else if (res.status === 401) {
         showToastNotification('Please sign in to access your saved conversations.', 'error');
+      } else if (autoSwitch) {
+        showToastNotification('This conversation is no longer available.', 'error');
       }
       return;
     }
     if (!res.ok) throw new Error('Unable to retrieve conversation.');
     const conv = await res.json();
+    if (loadSeq !== conversationLoadSeq) return;
 
+    cancelChatRequest();
     state.currentConversationId = conv.id;
     const storageKey = (state.user && state.user.sub) ? `perfusion_current_conv_id_${state.user.sub}` : 'perfusion_current_conv_id';
     localStorage.setItem(storageKey, conv.id);
     state.chatHistory = [];
+    state.currentCitations = [];
 
     const sub = document.getElementById('chat-session-subtitle');
     if (sub && conv.title) {
@@ -2882,8 +2902,11 @@ async function loadConversationSession(convId, autoClose = true, autoSwitch = tr
     scrollChatToBottom();
     if (window.lucide) lucide.createIcons();
   } catch (err) {
+    if (loadSeq !== conversationLoadSeq) return;
     console.error('Failed to load conversation:', err);
     showToastNotification(`Could not load chat: ${err.message}`, 'error');
+  } finally {
+    if (loadSeq === conversationLoadSeq) isConversationLoading = false;
   }
 }
 

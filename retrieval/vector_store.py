@@ -83,11 +83,11 @@ class FAISSVectorStore:
         Returns list of (chunk_id, similarity_score).
         """
         with self._lock:
-            if self.index.ntotal == 0 or len(self.chunk_ids) == 0:
+            if self.index.ntotal == 0 or top_k <= 0:
                 return []
 
-            # If filtered, retrieve more candidates to account for filtering
-            search_k = min(self.index.ntotal, top_k * 5 if allowed_chunk_ids else top_k)
+            # The best in-scope match may rank below any fixed global cutoff.
+            search_k = self.index.ntotal if allowed_chunk_ids is not None else min(self.index.ntotal, top_k)
             distances, indices = self.index.search(query_vector.astype(np.float32), search_k)
 
             results: List[Tuple[str, float]] = []
@@ -177,10 +177,10 @@ class FAISSVectorStore:
                     loaded_ids = json.load(f)
 
                 # Validate consistency between binary index and ID mapping
-                if loaded_index.ntotal != len(loaded_ids):
+                if loaded_index.d != self.dimension or loaded_index.ntotal != len(loaded_ids):
                     logger.warning(
-                        f"FAISS index consistency error: index contains {loaded_index.ntotal} vectors "
-                        f"but ID map contains {len(loaded_ids)} IDs. Reinitializing empty index."
+                        "FAISS index mismatch: dimension %s (expected %s), %s vectors and %s IDs.",
+                        loaded_index.d, self.dimension, loaded_index.ntotal, len(loaded_ids),
                     )
                     self.index = faiss.IndexFlatIP(self.dimension)
                     self.chunk_ids = []
