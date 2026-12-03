@@ -1,3 +1,4 @@
+from collections import Counter, defaultdict
 from datetime import timedelta
 from pathlib import Path
 import csv
@@ -113,7 +114,7 @@ def overview(admin=Depends(require_admin), db: Session = Depends(admin_db)):
     docs = get_document_service().metadata_store.list_documents()
     now = utcnow()
     query = db.query(UsageEvent)
-    last = db.query(UsageEvent).filter(UsageEvent.operation.in_(["chat", "chat_stream", "study"])).order_by(UsageEvent.at.desc()).first()
+    last = query.filter(UsageEvent.operation.in_(["chat", "chat_stream", "study"])).order_by(UsageEvent.at.desc()).first()
     return {
         "users": db.query(User).count(),
         "active": online_sessions(db, now).join(User, User.id == AppSession.user_id).distinct().count(),
@@ -284,31 +285,61 @@ def usage(start: str = "", end: str = "", user_id: str = "", export: bool = Fals
     query = db.query(UsageEvent).filter(UsageEvent.at >= datetime.combine(first, time.min), UsageEvent.at < datetime.combine(last+timedelta(days=1), time.min))
     if user_id:
         query = query.filter_by(user_id=user_id)
-    rows = query.order_by(UsageEvent.at).all()
+    rows = query.order_by(UsageEvent.at, UsageEvent.id).all()
+    from api.dependencies import get_document_service
+    catalog = get_document_service().metadata_store.list_documents()
+    filenames = {doc.document_id: doc.filename for doc in catalog}
+    people_query = db.query(User.id, User.name)
+    if user_id:
+        people_query = people_query.filter(User.id == user_id)
+    people = {person.id: username(person) for person in people_query}
     if export:
         file = io.StringIO()
         writer = csv.writer(file)
-        writer.writerow(["timestamp", "user_id", "operation", "success", "elapsed_ms"])
+        writer.writerow(["timestamp", "user_id", "operation", "success", "elapsed_ms", "name", "pdfs"])
+
+        def safe_cell(value):
+            if value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(("=", "+", "-", "@")):
+                return "'" + value
+            return value
+
         for row in rows:
             safe_id = row.user_id or ""
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", safe_id):
                 safe_id = ""
-            writer.writerow([stamp(row.at), safe_id, row.operation, row.success, row.elapsed_ms])
+            label = people.get(row.user_id, "Removed account" if row.user_id else "Guest")
+            titles = ", ".join(filenames.get(document, "Removed PDF") for document in row.documents)
+            writer.writerow([stamp(row.at), safe_cell(safe_id), row.operation, row.success, row.elapsed_ms,
+                             safe_cell(label), safe_cell(titles)])
         return Response(file.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=usage.csv"})
-    from collections import Counter
     daily = Counter(row.at.date().isoformat() for row in rows)
     weekly = Counter((row.at.date()-timedelta(days=row.at.weekday())).isoformat() for row in rows)
     monthly = Counter(row.at.strftime("%Y-%m") for row in rows)
     activity = {}
+    by_person = defaultdict(list)
     for row in rows:
         if row.user_id:
             activity.setdefault(row.at.date().isoformat(), set()).add(row.user_id)
+        by_person[row.user_id].append(row)
+
+    def totals(events):
+        operations = Counter("chat" if event.operation == "chat_stream" else event.operation for event in events)
+        return {"total": len(events), "failed": sum(not event.success for event in events),
+                "operations": dict(operations), "last_activity": stamp(events[-1].at) if events else None}
+
+    summaries = [{"id": person_id, "name": name, **totals(by_person.get(person_id, []))}
+                 for person_id, name in people.items()]
+    summaries.sort(key=lambda person: (-person["total"], person["name"].casefold(), person["id"]))
+    recent = [{"at": stamp(row.at), "operation": row.operation, "success": row.success, "elapsed_ms": row.elapsed_ms,
+               "documents": [filenames.get(document, "Removed PDF") for document in row.documents]}
+              for row in reversed(rows[-50:])] if user_id else []
     documents = Counter(document for row in rows for document in row.documents)
-    from api.dependencies import get_document_service
-    catalog = get_document_service().metadata_store.list_documents()
+    document_titles = Counter()
     subjects = Counter()
     modules = Counter()
     for doc in catalog:
+        if documents[doc.document_id]:
+            document_titles[doc.filename] += documents[doc.document_id]
         if doc.subject and documents[doc.document_id]:
             subjects[doc.subject] += documents[doc.document_id]
         if doc.module and documents[doc.document_id]:
@@ -317,9 +348,11 @@ def usage(start: str = "", end: str = "", user_id: str = "", export: bool = Fals
             "hourly": dict(Counter(row.at.hour for row in rows)),
             "active_users": {day: len(ids) for day, ids in activity.items()},
             "uploads": dict(Counter(doc.uploaded_at[:10] for doc in catalog if first.isoformat() <= doc.uploaded_at[:10] <= last.isoformat())),
-            "documents": {doc.filename: documents[doc.document_id] for doc in catalog if documents[doc.document_id]},
-            "subjects": dict(subjects), "modules": dict(modules), "total": len(rows),
-            "failed": sum(not row.success for row in rows), "average_ms": round(sum(row.elapsed_ms for row in rows)/len(rows)) if rows else None,
+            "documents": dict(document_titles), "people": summaries, "recent": recent,
+            "guest_requests": len(by_person.get(None, [])),
+            "removed_account_requests": sum(len(events) for key, events in by_person.items() if key and key not in people),
+            "subjects": dict(subjects), "modules": dict(modules), **totals(rows),
+            "average_ms": round(sum(row.elapsed_ms for row in rows)/len(rows)) if rows else None,
             "tokens": None, "estimated_cost": None}
 from fastapi import File, Form, UploadFile
 from api.dependencies import get_document_service

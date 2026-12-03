@@ -131,6 +131,48 @@ def test_usage_report_records_stream_and_gives_real_totals(test_client, admin_au
     assert report["start"] < report["end"]
 
 
+def test_usage_reports_member_activity_and_keeps_guest_and_other_members_separate(
+    test_client, admin_auth_headers, verified_registration, sample_perfusion_pdf_bytes, monkeypatch
+):
+    registered = verified_registration(test_client, {"email": "reader@example.org", "name": "PDF Reader", "password": "test-reader-password"}).json()
+    other = verified_registration(test_client, {"email": "other@example.org", "name": "Inactive Student", "password": "test-inactive-password"}).json()
+    reader = {"Authorization": "Bearer " + registered["token"]}
+    file = ("files", ("course.pdf", sample_perfusion_pdf_bytes, "application/pdf"))
+    upload = test_client.post("/api/v1/admin/documents/upload", files=[file], headers=admin_auth_headers)
+    assert upload.status_code == 200
+    document = upload.json()[0]["document_id"]
+    library_url = f"/api/v1/documents/{document}"
+    assert test_client.get(library_url + "/preview", headers=reader).status_code == 200
+    assert test_client.get(library_url + "/download", headers=reader).status_code == 200
+    assert test_client.get("/api/v1/documents/invalid/download", headers=reader).status_code == 404
+
+    monkeypatch.setattr(get_container().chat_service, "transcribe_audio", lambda **kwargs: "Private transcript")
+    assert test_client.post("/api/v1/chat/transcribe", files={"file": ("voice.webm", b"audio")}, headers=reader).status_code == 200
+    assert test_client.post("/api/v1/chat/transcribe", files={"file": ("voice.webm", b"")}, headers=reader).status_code == 400
+    assert test_client.post("/api/v1/chat/stream", json={"question": "Hello"}).status_code == 200
+
+    endpoint = "/api/v1/admin/usage"
+    assert test_client.get(endpoint, headers=reader).status_code == 403
+    summary = test_client.get(endpoint, headers=admin_auth_headers).json()
+    people = {person["id"]: person for person in summary["people"]}
+    assert people[registered["sub"]]["operations"] == {"voice": 2, "pdf_preview": 1, "pdf_download": 1}
+    assert people[other["sub"]]["total"] == 0
+    assert summary["guest_requests"] == 1 and summary["recent"] == []
+
+    params = {"user_id": registered["sub"]}
+    report = test_client.get(endpoint, params=params, headers=admin_auth_headers).json()
+    assert report["total"] == 4 and report["failed"] == 1
+    assert report["guest_requests"] == 0
+    assert report["documents"] == {"course.pdf": 2}
+    assert report["recent"][0]["operation"] == "voice" and report["recent"][0]["success"] is False
+    assert sum(event["documents"] == ["course.pdf"] for event in report["recent"]) == 2
+
+    exported = test_client.get(endpoint, params={**params, "export": "true"}, headers=admin_auth_headers)
+    assert "PDF Reader" in exported.text and "course.pdf" in exported.text
+    assert "Private transcript" not in exported.text and "reader@example.org" not in exported.text
+    assert "Inactive Student" not in exported.text and other["sub"] not in exported.text
+
+
 
 def test_admin_batch_validation_does_not_index_partial_upload(test_client, admin_auth_headers, sample_perfusion_pdf_bytes):
     files = [

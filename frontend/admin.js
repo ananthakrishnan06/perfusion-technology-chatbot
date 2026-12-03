@@ -121,6 +121,7 @@ function select(values) {
 const documentStatus = {indexed:"Ready to use", failed:"Needs attention", processing:"Getting ready", already_indexed:"Already in the library"};
 const accountStatus = {active:"Active", blocked:"Temporarily blocked", suspended:"Suspended"};
 const sessionStatus = {online:"Online", offline:"Offline", revoked:"Signed out", expired:"Expired"};
+const usageLabels = {chat:"Chat",chat_stream:"Chat",study:"Quiz",voice:"Voice transcription",pdf_preview:"PDF page viewed",pdf_download:"PDF downloaded"};
 
 function date(value) { return value ? new Date(value).toLocaleString() : "Unavailable"; }
 function refresh() { return show(active); }
@@ -161,13 +162,13 @@ function chart(title, data, line = false) {
 async function overview() {
   const [metrics, usage] = await Promise.all([data("/admin/overview"),data("/admin/usage").catch(() => null)]);
   const cards = tag("div"); cards.className = "cards";
-  const titles = {users:"People registered",active:"People online",indexed:"PDFs ready to use",today:"Questions today"};
+  const titles = {users:"People registered",active:"People online",indexed:"PDFs ready to use",today:"Activities today"};
   for (const [key,label] of Object.entries(titles)) {
     const card = tag("div"); card.className = "card";
     card.append(tag("span",label),tag("strong",metrics[key] ?? "Unavailable")); cards.append(card);
   }
   const charts = tag("div"); charts.className = "charts";
-  if (usage) charts.append(chart("Questions by day",usage.daily),chart("People active by day",usage.active_users),chart("PDFs added by day",usage.uploads));
+  if (usage) charts.append(chart("Activity by day",usage.daily),chart("People active by day",usage.active_users),chart("PDFs added by day",usage.uploads));
   else charts.append(tag("p","Activity is temporarily unavailable."));
   const tasks = panel("Quick actions");
   tasks.classList.add("quick-actions");
@@ -287,7 +288,7 @@ async function users() {
   const status=select([["","All statuses"],["active","Active"],["blocked","Blocked"],["suspended","Suspended"]]);status.setAttribute("aria-label","Account status");
   const listing=tag("div");
   function draw() {
-    listing.replaceChildren(table(["Name","Status","Joined","Last sign-in","Last active","Questions asked","Access","Actions"],
+    listing.replaceChildren(table(["Name","Status","Joined","Last sign-in","Last active","Activities","Access","Actions"],
       rows.filter(row=>row.username.toLowerCase().includes(search.value.toLowerCase())&&(!status.value||status.value===row.status)).map(row=>{
         const perform=async(action,extra={})=>{await data("/admin/users/"+encodeURIComponent(row.id),{action,...extra});notify("Account updated.");await refresh();};
         const actions=container(button("Activity",()=>show("Usage reports",row.id)));
@@ -335,25 +336,60 @@ async function analytics(userId="") {
     result.setAttribute("aria-busy","true");
     result.replaceChildren(tag("p","Loading usage…"));
     try {
-      const values=await data("/admin/usage?"+query());
+      const filters=query();
+      const selectedId=filters.get("user_id");
+      const values=await data("/admin/usage?"+filters);
       if (version!==requestVersion) return;
       const cards=tag("div");
       cards.className="cards";
       const metrics = [
-        ["Questions asked",values.total],["Answered",values.total-values.failed],
-        ["Unanswered",values.failed],["Average response",values.average_ms===null?"—":(values.average_ms/1000).toFixed(1)+" s"]
+        ["Total activity",values.total],["Completed",values.total-values.failed],
+        ["Failed",values.failed],["Average response",values.average_ms==null?"—":(values.average_ms/1000).toFixed(1)+" s"]
       ];
       for (const [label,value] of metrics) {
         const card=tag("div"); card.className="card";
         card.append(tag("span",label),tag("strong",value)); cards.append(card);
       }
       const charts=tag("div");charts.className="charts";
-      for (const [title,key] of [["Daily requests","daily"],["Weekly requests","weekly"],["Monthly requests","monthly"],["Busiest hours (server time)","hourly"],["Active users","active_users"],["Document uploads","uploads"],["Most used PDFs","documents"],["Subjects","subjects"],["Modules","modules"]]) {
+      const timeline=[["Daily activity","daily"],["Weekly activity","weekly"],["Monthly activity","monthly"],["Busiest hours (UTC)","hourly"],["Most used PDFs","documents"],["Subjects","subjects"],["Modules","modules"]];
+      if (!selectedId) timeline.push(["Active users","active_users"],["Document uploads","uploads"]);
+      for (const [title,key] of timeline) {
         if (Object.keys(values[key] ?? {}).length) charts.append(chart(title,values[key]));
       }
-      const period=tag("p", values.start && values.end ? "Showing "+values.start+" to "+values.end : "");
-      const empty=tag("p","No questions were recorded for this period. Try a wider date range or choose Everyone.");
-      result.replaceChildren(cards,period,...(values.total?[charts]:[empty,charts]));
+      const period=tag("p", "Showing "+values.start+" to "+values.end+" (UTC)");
+      const people=values.people ?? [];
+      const details=panel(selectedId ? (people[0]?.name ?? "Selected account") : "Usage by person");
+      if (selectedId) {
+        const counts=values.operations ?? {};
+        details.append(table(["Activity","Count"],Object.entries(usageLabels)
+          .filter(([key])=>key!=="chat_stream").map(([key,label])=>[label,counts[key] ?? 0])));
+        const recent=panel("Recent activity");
+        const events=values.recent ?? [];
+        if (events.length) {
+          if (values.total>events.length) recent.append(tag("p","Showing the latest "+events.length+" activities. Download the report for the full date range."));
+          recent.append(table(["When","Activity","Result","Response time","PDFs"],events.map(event=>[
+            date(event.at),usageLabels[event.operation] ?? "Other activity",event.success?"Completed":"Failed",
+            (event.elapsed_ms/1000).toFixed(1)+" s",event.documents.join(", ") || "—"
+          ])));
+        } else {
+          recent.append(tag("p","No activity was recorded in this date range."));
+        }
+        result.replaceChildren(cards,period,details,recent,charts);
+      } else {
+        details.append(table(["Name","Total","Chat","Quizzes","Voice","PDF pages","PDF downloads","Failed","Last used",""],people.map(person=>[
+          person.name,person.total,person.operations.chat ?? 0,person.operations.study ?? 0,person.operations.voice ?? 0,
+          person.operations.pdf_preview ?? 0,person.operations.pdf_download ?? 0,person.failed,date(person.last_activity),
+          button("View activity",()=>{
+            if (![...user.options].some(option=>option.value===person.id)) user.add(new Option(person.name,person.id));
+            user.value=person.id;
+            return draw();
+          })
+        ])));
+        if (values.guest_requests || values.removed_account_requests) {
+          details.append(tag("p", "Guest activity: "+values.guest_requests+". Removed account activity: "+values.removed_account_requests+"."));
+        }
+        result.replaceChildren(cards,period,details,charts);
+      }
     } catch (error) {
       if (version!==requestVersion) return;
       result.replaceChildren(tag("p",error.message),button("Try again",draw));

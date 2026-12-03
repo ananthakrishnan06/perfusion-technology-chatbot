@@ -1,6 +1,7 @@
-"""Record AI request outcomes without retaining prompts or answers."""
+"""Record feature usage without retaining prompts, answers, or audio."""
 import json
 import logging
+import re
 import time
 
 from anyio import CancelScope
@@ -12,6 +13,7 @@ from storage.db import get_session_factory, is_db_configured
 
 logger = logging.getLogger(__name__)
 OPERATIONS = {"/chat/ask": "chat", "/chat/stream": "chat_stream", "/study/mcq": "study"}
+PDF_ROUTE = re.compile(r"/documents/([a-zA-Z0-9_-]{1,100})/(preview|download)")
 
 
 def save_usage(data, citations):
@@ -29,12 +31,26 @@ def save_usage(data, citations):
 
 async def monitor_usage(request, call_next):
     path = request.url.path.removeprefix(settings.API_PREFIX)
-    operation = OPERATIONS.get(path)
-    if request.method != "POST" or not operation or not is_db_configured():
+    operation = OPERATIONS.get(path) if request.method == "POST" else None
+    voice = request.method == "POST" and path == "/chat/transcribe"
+    pdf = PDF_ROUTE.fullmatch(path) if request.method == "GET" else None
+    if not (operation or voice or pdf) or not is_db_configured():
         return await call_next(request)
     start = time.monotonic()
     response = await call_next(request)
-    if not getattr(request.state, "ai_admitted", False):
+    user_id = getattr(request.state, "user_id", None)
+    admitted = getattr(request.state, "ai_admitted", False)
+    if (voice and admitted) or (pdf and user_id and response.status_code < 400):
+        with CancelScope(shield=True):
+            await run_in_threadpool(save_usage, {
+                "user_id": user_id,
+                "operation": "voice" if voice else "pdf_" + pdf[2],
+                "success": response.status_code < 400,
+                "elapsed_ms": round((time.monotonic() - start) * 1000),
+                "documents": [pdf[1]] if pdf else [],
+            }, ())
+        return response
+    if not operation or not admitted:
         return response
     source = response.body_iterator
 
@@ -50,7 +66,7 @@ async def monitor_usage(request, call_next):
             elapsed = round((time.monotonic() - start) * 1000)
             with CancelScope(shield=True):
                 await run_in_threadpool(save_usage, {
-                    "user_id": getattr(request.state, "user_id", None),
+                    "user_id": user_id,
                     "operation": operation,
                     "success": success,
                     "elapsed_ms": elapsed,
