@@ -48,7 +48,8 @@ async def lifespan(app: FastAPI):
         from storage.knowledge_archive import restore_library
         restore_library(container.document_service)
     chunk_ids = {chunk.chunk_id for chunk in container.metadata_store.get_all_chunks()}
-    if chunk_ids != container.vector_store.chunk_id_set or len(chunk_ids) != container.vector_store.total_vectors:
+    normalized = container.document_service.normalize_existing_chunks()
+    if normalized or chunk_ids != container.vector_store.chunk_id_set or len(chunk_ids) != container.vector_store.total_vectors:
         logger.warning("Knowledge metadata and vector index differ. Rebuilding search indexes.")
         container.document_service.rebuild_indices()
     yield

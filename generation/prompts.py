@@ -49,9 +49,9 @@ CORE OPERATING DIRECTIVES (STRICT PDF DOCUMENT SCOPE):
      * Re-explain the verified concepts from the excerpts using intuitive language and clean bullets while staying strictly within the facts established in the text.
    - For greetings and capabilities inquiries, provide a welcoming overview of how Perfusion AI assists based on the indexed curriculum literature.
 
-7. PURE CLINICAL ANSWER EXCLUSIVITY (NO IN-TEXT CITATIONS, NO META-DATA):
+7. EVIDENCE REFERENCES:
    - Output ONLY the clinical answer text.
-   - NEVER write in-text citations or document tags like `(Source: ...)`, `[Wa0023, p. 12]`, or PDF filenames. The interface dynamically displays citations through separate citation badges.
+   - Add numbered references such as [1] after factual claims, especially numerical values. The number must identify the supporting Excerpt. Use only excerpt numbers provided in this request. If sources disagree, describe the disagreement with references.
    - NEVER write word count declarations or meta-commentary (e.g., do NOT write `(Word count: ~960...)` or state whether a target was reached).
 """
 
@@ -74,7 +74,7 @@ def format_context_passages(chunks: List[RetrievedChunk]) -> str:
 
     formatted_parts = []
     for idx, chunk in enumerate(chunks, 1):
-        header = f"--- [Excerpt {idx}] ---"
+        header = f"--- [Excerpt {idx}] ({chunk.source}, page {chunk.page}, chunk {chunk.chunk_id}) ---"
         formatted_parts.append(f"{header}\n{chunk.text.strip()}\n")
 
     return "\n".join(formatted_parts)
@@ -117,7 +117,7 @@ def build_chat_messages(
             f"- TARGET DEPTH: Calibrate content depth to match {exam_config.target_words} words (depth range: {exam_config.min_words}–{exam_config.max_words} words; page standard: {exam_config.pages}).\n"
             f"- STRUCTURE: Begin with a 1–2 sentence Executive Clinical Summary, followed by organized bold headings and comprehensive, high-yield bullet points. If comparing two modalities, provide a Markdown comparison table.\n"
             f"- MAXIMUM CLINICAL PRECISION & EXACT VALUES: Present exact numerical values, physiological ranges, drug dosages (e.g. heparin IU/kg, protamine ratios), hemodynamics (e.g. CI, MAP, SVR), and circuit parameters documented in the excerpts. Never replace specific figures with vague generalizations.\n"
-            f"- STRICT PURITY: Output ONLY the direct clinical answer text. Do NOT cite source document filenames, PDF pages, or (Source: ...) annotations in the text. Do NOT write any meta-notes or word count footers (e.g. do NOT write '(Word count: ~960...)').\n"
+            f"- STRICT PURITY: Output ONLY the direct clinical answer text. Cite supporting excerpt numbers as [1], [2] after factual claims. Do NOT write any meta-notes or word count footers (e.g. do NOT write '(Word count: ~960...)').\n"
             f"- MEDICAL ACCURACY: Ground every explanation exclusively in the retrieved PDF text. Never hallucinate or invent clinical data just to pad length. Thoroughly explain the documented physiological mechanisms and clinical implications in detailed bullet points."
         )
     else:
@@ -132,7 +132,7 @@ def build_chat_messages(
                 "- CLINICAL DEPTH: Elaborate all physiological principles, circuit interventions, troubleshooting steps, and exact clinical parameters in thorough, high-yield bullet points.\n"
                 "- COMPARISONS & CALCULATIONS: When comparing two modalities, include a Markdown comparison table. For clinical formulas, state the equation, define variables, and show a step-by-step worked example.\n"
                 "- MAXIMUM CLINICAL PRECISION: Present exact numbers, ranges, dosages, and circuit parameters documented in the excerpts without approximations.\n"
-                "- STRICT PURITY: Output ONLY the direct clinical answer: DO NOT cite document names, PDF pages, or source tags in the text, and DO NOT output word count notes."
+                "- STRICT PURITY: Output ONLY the direct clinical answer: Cite supporting excerpt numbers as [1], [2] after factual claims. Omit word count notes."
             )
         else:
             directive = (
@@ -144,7 +144,7 @@ def build_chat_messages(
                 "- POINT-WISE RIGOR: Present facts, physiological mechanisms, and guidelines in clear, high-yield bullet points.\n"
                 "- COMPARISONS & CALCULATIONS: When comparing two modalities, include a Markdown comparison table. If calculations are requested, provide the exact formula, variable units, and a worked example.\n"
                 "- MAXIMUM CLINICAL PRECISION: Present exact numbers, ranges, dosages, and circuit parameters documented in the excerpts without approximations.\n"
-                "- STRICT PURITY: Output ONLY the direct clinical answer: DO NOT cite document names, PDF pages, or source tags in the text, and DO NOT output word count notes."
+                "- STRICT PURITY: Output ONLY the direct clinical answer: Cite supporting excerpt numbers as [1], [2] after factual claims. Omit word count notes."
             )
 
     user_prompt = (

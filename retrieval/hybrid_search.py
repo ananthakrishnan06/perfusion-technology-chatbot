@@ -106,6 +106,13 @@ class HybridRetriever:
         if not semantic_results and not bm25_results:
             return []
 
+        # Rank fusion orders candidates but cannot establish evidence relevance.
+        relevant_ids = {cid for cid, score in semantic_results if score >= settings.MIN_SEMANTIC_SCORE}
+        if not relevant_ids:
+            return []
+        semantic_results = [(cid, score) for cid, score in semantic_results if cid in relevant_ids]
+        bm25_results = [(cid, score) for cid, score in bm25_results if cid in relevant_ids]
+
         # 3. Reciprocal Rank Fusion (RRF)
         # Record ranks (1-based)
         semantic_ranks: Dict[str, int] = {cid: idx + 1 for idx, (cid, _) in enumerate(semantic_results)}

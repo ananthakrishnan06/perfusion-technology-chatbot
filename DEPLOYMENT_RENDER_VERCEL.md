@@ -92,3 +92,6 @@ Vercel will give you a live production URL:
 3. Test **Clinical Calculators** (BSA & Flow Rate).
 4. Verify past conversation histories load and sync with your Neon cloud database!
 
+
+The Render backend has a 512 MB RAM budget. Embedding inference uses one passage per batch and runs one batch at a time. Keep cross-encoder reranking disabled for this instance. Existing passages are split to fit the embedding tokenizer during startup, which can make the first startup after this update take longer while the search index rebuilds. Measure container memory during uploads and simultaneous requests before increasing concurrency.
+

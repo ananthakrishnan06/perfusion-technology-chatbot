@@ -82,3 +82,8 @@ def test_citation_excerpt_formatting():
     assert len(excerpt) <= 285
     assert "hypothermia decreases" in excerpt
 
+
+
+def test_numbered_evidence_references_survive_cleanup():
+    from generation.answer_generator import clean_generated_answer
+    assert clean_generated_answer('The excerpt supports this statement [1].') == 'The excerpt supports this statement [1].'

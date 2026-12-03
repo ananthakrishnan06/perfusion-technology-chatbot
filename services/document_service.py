@@ -128,6 +128,7 @@ class DocumentService:
             document_id=document_id,
             source_filename=original_filename
         )
+        chunks = self.fit_embedding_chunks(chunks)
 
         if not chunks and summary["ocr_needed"] and settings.PDF_OCR_LANG:
             safe_file_path.unlink(missing_ok=True)
@@ -240,6 +241,32 @@ class DocumentService:
         # Rebuild FAISS & BM25 indices from remaining chunks
         self.rebuild_indices()
         return True
+
+    @serialized_mutation
+    def normalize_existing_chunks(self) -> bool:
+        changed = False
+        for document in self.metadata_store.list_documents():
+            original = self.metadata_store.get_all_chunks([document.document_id])
+            fitted = self.fit_embedding_chunks(original)
+            if fitted != original:
+                updated = document.model_copy(update={"total_chunks": len(fitted)})
+                self.metadata_store.add_document(updated, fitted)
+                changed = True
+        return changed
+
+    def fit_embedding_chunks(self, chunks):
+        result = []
+        for chunk in chunks:
+            parts = self.embedding_manager.split_passage(chunk.text)
+            if len(parts) == 1:
+                result.append(chunk)
+                continue
+            for index, text in enumerate(parts):
+                result.append(chunk.model_copy(update={
+                    "chunk_id": f"{chunk.chunk_id}_s{index}", "text": text,
+                    "char_count": len(text), "estimated_tokens": self.chunker.estimate_tokens(text),
+                }))
+        return result
 
     @serialized_mutation
     def rebuild_indices(self) -> dict:

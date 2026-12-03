@@ -127,7 +127,7 @@ class AnswerGenerator:
                 raise second_err from first_err
 
     @staticmethod
-    def build_citations_from_chunks(chunks: List[RetrievedChunk], max_citations: int = 5) -> List[Citation]:
+    def build_citations_from_chunks(chunks: List[RetrievedChunk], max_citations: int = 20) -> List[Citation]:
         """
         Extract unique citations directly from retrieved passage chunks.
         Avoids duplicate (source, page, chunk_id) tuples.

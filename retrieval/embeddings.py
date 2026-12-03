@@ -37,6 +37,8 @@ class EmbeddingManager:
         self._tokenizer = None
         self._pt_model = None
         self._model_lock = threading.Lock()
+        self._inference_lock = threading.RLock()
+        self._split_tokenizer = None
         self._initialized = True
 
     def _init_onnx(self) -> bool:
@@ -50,6 +52,7 @@ class EmbeddingManager:
             opts.intra_op_num_threads = min(4, os.cpu_count() or 2)
             opts.inter_op_num_threads = min(2, os.cpu_count() or 1)
             opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            opts.enable_cpu_mem_arena = False
 
             logger.info(f"Loading ONNX embedding model for '{self.model_name}'...")
             model_path = hf_hub_download(repo_id=self.model_name, filename="onnx/model.onnx")
@@ -61,8 +64,11 @@ class EmbeddingManager:
                 providers=["CPUExecutionProvider"]
             )
             self._tokenizer = Tokenizer.from_file(tok_path)
-            self._tokenizer.enable_padding(length=512)
+            self._tokenizer.enable_padding()
             self._tokenizer.enable_truncation(max_length=512)
+            self._split_tokenizer = Tokenizer.from_file(tok_path)
+            self._split_tokenizer.no_padding()
+            self._split_tokenizer.no_truncation()
             self._engine_type = "onnx"
             logger.info("ONNX Embedding engine loaded successfully (<180 MB RAM).")
             return True
@@ -96,7 +102,33 @@ class EmbeddingManager:
         except Exception as e:
             logger.warning(f"Embedding manager warmup note: {e}")
 
+    def split_passage(self, text: str) -> List[str]:
+        """Keep original text offsets and leave room for embedding special tokens."""
+        self._ensure_loaded()
+        if self._split_tokenizer is None:
+            from tokenizers import Tokenizer
+            self._split_tokenizer = Tokenizer.from_str(self._pt_model.tokenizer.backend_tokenizer.to_str())
+            self._split_tokenizer.no_padding()
+            self._split_tokenizer.no_truncation()
+        tokens = self._split_tokenizer.encode(text, add_special_tokens=False)
+        if len(tokens.ids) <= 510:
+            return [text]
+        parts = []
+        for start in range(0, len(tokens.ids), 432):
+            end = min(start + 480, len(tokens.ids))
+            part = text[tokens.offsets[start][0]:tokens.offsets[end - 1][1]].strip()
+            if part:
+                parts.append(part)
+            if end == len(tokens.ids):
+                break
+        return parts
+
     def embed_texts(self, texts: List[str], batch_size: int = settings.EMBEDDING_BATCH_SIZE) -> np.ndarray:
+        # Bound simultaneous ONNX working memory on the 512 MB Render backend.
+        with self._inference_lock:
+            return self._embed_texts(texts, min(batch_size, 1))
+
+    def _embed_texts(self, texts: List[str], batch_size: int) -> np.ndarray:
         """
         Compute L2-normalized dense embeddings for a list of passage texts.
         Returns a float32 numpy array of shape (N, dimension).

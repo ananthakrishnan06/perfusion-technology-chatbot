@@ -1341,7 +1341,7 @@ function renderCitationsHtml(citations) {
         title="Inspect ${escapeHtml(c.source || '')} page ${c.page || 1}"
       >
         <i data-lucide="book-open" class="w-3 h-3 text-amber-700 flex-shrink-0"></i>
-        <span class="truncate max-w-[130px] font-medium">${escapeHtml(shortSrc)}</span>
+        <span class="truncate max-w-[130px] font-medium">[${i + 1}] ${escapeHtml(shortSrc)}</span>
         ${c.module ? `<span>${escapeHtml(c.module)}</span>` : ''}
         ${pageText ? `<span class="text-neutral-400 font-semibold">${escapeHtml(pageText)}</span>` : ''}
       </button>

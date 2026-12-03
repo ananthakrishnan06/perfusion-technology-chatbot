@@ -164,7 +164,7 @@ class Settings(BaseSettings):
     # Embedding Configuration (BAAI/bge-small-en-v1.5)
     EMBEDDING_MODEL_NAME: str = "BAAI/bge-small-en-v1.5"
     EMBEDDING_DEVICE: str = "cpu"
-    EMBEDDING_BATCH_SIZE: int = 32
+    EMBEDDING_BATCH_SIZE: int = 1
     EMBEDDING_DIMENSION: int = 384
 
     # Document Ingestion & Chunking
@@ -180,6 +180,7 @@ class Settings(BaseSettings):
     TOP_K_FINAL: int = 5
     RRF_K: int = 60  # Reciprocal Rank Fusion constant
     MIN_RRF_SCORE_THRESHOLD: float = 0.005  # Threshold below which evidence is flagged insufficient
+    MIN_SEMANTIC_SCORE: float = Field(default=0.65, ge=0, le=1)
 
     # Reranking Configuration
     RERANKING_ENABLED: bool = False

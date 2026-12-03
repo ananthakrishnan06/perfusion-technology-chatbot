@@ -188,3 +188,22 @@ def test_hybrid_retrieval_rrf(temp_test_env, sample_test_chunks):
     for r in filtered_results:
         assert r.document_id == "doc_1"
 
+
+
+def test_embedding_split_preserves_tail_and_fits_model():
+    from retrieval.embeddings import EmbeddingManager
+    manager = EmbeddingManager()
+    text = ('Extracorporeal membrane oxygenation with polymethylpentene fibers. ' * 160) + ' Final unique evidence.'
+    parts = manager.split_passage(text)
+    assert len(parts) > 1
+    assert parts[-1].endswith('Final unique evidence.')
+    assert all(len(manager._split_tokenizer.encode(part).ids) <= 512 for part in parts)
+    assert all(manager.split_passage(part) == [part] for part in parts)
+
+
+def test_rank_fusion_rejects_weak_semantic_evidence(temp_test_env, monkeypatch):
+    retriever = temp_test_env['container'].hybrid_retriever
+    monkeypatch.setattr(retriever.embedding_manager, 'embed_query', lambda query: None)
+    monkeypatch.setattr(retriever.vector_store, 'search', lambda **kwargs: [('irrelevant', 0.52)])
+    monkeypatch.setattr(retriever.keyword_search, 'search', lambda **kwargs: [('irrelevant', 25.0)])
+    assert retriever.retrieve('How do I replace a keyboard keycap?') == []
