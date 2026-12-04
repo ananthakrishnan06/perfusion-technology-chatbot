@@ -72,6 +72,21 @@ class DocumentService:
     def document_path(self, document: DocumentMetadata) -> Path:
         return self.documents_dir / f"{document.document_id}{self.file_extension(document.filename)}"
 
+    @staticmethod
+    def _loader_for_filename(filename: str):
+        return DocxLoader if filename.lower().endswith(".docx") else PDFLoader
+
+    def extract_and_chunk(self, file_bytes: bytes, filename: str, document_id: str) -> List[ChunkMetadata]:
+        """Extract pages from raw PDF/DOCX bytes and produce embedding-fitted chunks."""
+        loader = self._loader_for_filename(filename)
+        extracted_pages, _ = loader.load_and_extract(file_bytes, filename)
+        chunks = self.chunker.chunk_document(
+            pages=extracted_pages,
+            document_id=document_id,
+            source_filename=filename,
+        )
+        return self.fit_embedding_chunks(chunks)
+
     @serialized_mutation
     def process_pdf_file(self, file_bytes: bytes, original_filename: str,
                          categories: Optional[dict] = None) -> DocumentUploadResult:
@@ -81,7 +96,7 @@ class DocumentService:
         started_at = perf_counter()
         # 1. Extract and validate
         try:
-            loader = DocxLoader if original_filename.lower().endswith(".docx") else PDFLoader
+            loader = self._loader_for_filename(original_filename)
             extracted_pages, summary = loader.load_and_extract(file_bytes, original_filename)
         except PDFProcessingError as pe:
             return DocumentUploadResult(
@@ -121,6 +136,7 @@ class DocumentService:
         document_id = str(uuid.uuid4())
         safe_file_path = self.documents_dir / f"{document_id}{self.file_extension(original_filename)}"
         try:
+            self.documents_dir.mkdir(parents=True, exist_ok=True)
             with open(safe_file_path, "wb") as f:
                 f.write(file_bytes)
         except Exception as e:
@@ -270,6 +286,15 @@ class DocumentService:
                 logger.warning(f"Could not delete physical PDF file {file_path}: {e}")
 
         return True
+
+    @serialized_mutation
+    def rollback_document(self, document_id: str) -> None:
+        """Revert local metadata, index entries, and raw file after an aborted or unverified upload."""
+        if not document_id or document_id == "unassigned":
+            return
+        self.delete_document(document_id)
+        for ext in (".pdf", ".docx"):
+            (self.documents_dir / f"{document_id}{ext}").unlink(missing_ok=True)
 
     @serialized_mutation
     def normalize_existing_chunks(self) -> bool:

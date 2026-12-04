@@ -24,17 +24,25 @@ def get_engine():
         return None
 
     try:
-        # pool_pre_ping tests connection liveness before checkout (essential for serverless cloud databases like Neon)
-        _engine = create_engine(
-            db_url,
+        engine_kwargs = dict(
             echo=settings.DATABASE_ECHO,
             hide_parameters=True,
             pool_pre_ping=True,
             pool_recycle=300,
             pool_size=10,
             max_overflow=20,
-            pool_timeout=15
+            pool_timeout=15,
         )
+        if db_url.startswith("postgresql"):
+            # Keep TCP connections alive across NAT/proxies (e.g. Render -> Neon PgBouncer).
+            engine_kwargs["connect_args"] = {
+                "keepalives": 1,
+                "keepalives_idle": 30,
+                "keepalives_interval": 10,
+                "keepalives_count": 5,
+            }
+        # pool_pre_ping tests connection liveness before checkout (essential for serverless cloud databases like Neon)
+        _engine = create_engine(db_url, **engine_kwargs)
         _SessionFactory = sessionmaker(autocommit=False, autoflush=False, bind=_engine)
         logger.info("Successfully initialized PostgreSQL database engine.")
         return _engine

@@ -17,8 +17,8 @@ class MetadataStore:
     Performs atomic writes to disk to prevent data corruption.
     """
 
-    def __init__(self, metadata_path: Path = settings.METADATA_FILE):
-        self.metadata_path = metadata_path
+    def __init__(self, metadata_path: Optional[Path] = None):
+        self.metadata_path = metadata_path or settings.METADATA_FILE
         self._lock = threading.RLock()
         self.documents: Dict[str, DocumentMetadata] = {}
         self.chunks: Dict[str, ChunkMetadata] = {}

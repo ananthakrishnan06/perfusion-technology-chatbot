@@ -20,10 +20,10 @@ class FAISSVectorStore:
     def __init__(
         self,
         dimension: int = settings.EMBEDDING_DIMENSION,
-        index_dir: Path = settings.INDICES_DIR
+        index_dir: Optional[Path] = None
     ):
         self.dimension = dimension
-        self.index_dir = index_dir
+        self.index_dir = index_dir or settings.INDICES_DIR
         self.index_path = self.index_dir / "faiss.index"
         self.id_map_path = self.index_dir / "faiss_id_map.json"
         self._lock = threading.RLock()

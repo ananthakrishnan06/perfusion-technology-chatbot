@@ -19,10 +19,11 @@ class BM25KeywordSearch:
         "an", "a", "can", "should", "could", "would", "about", "describe"
     }
 
-    def __init__(self, index_dir: Path = settings.INDICES_DIR):
+    def __init__(self, index_dir: Optional[Path] = None):
         self._lock = threading.RLock()
-        index_dir.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(index_dir / "keyword.sqlite", check_same_thread=False)
+        target_dir = index_dir or settings.INDICES_DIR
+        target_dir.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(target_dir / "keyword.sqlite", check_same_thread=False)
         self._db.execute("PRAGMA cache_size=-2048")
         self._db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts5(chunk_id UNINDEXED, tokens)")
         self._db.commit()
@@ -50,8 +51,16 @@ class BM25KeywordSearch:
             self._db.executemany("INSERT INTO passages(chunk_id, tokens) VALUES (?, ?)", self._rows(chunks))
 
     def add_chunks(self, chunks: List[ChunkMetadata]) -> None:
+        if not chunks:
+            return
         with self._lock, self._db:
+            self._db.executemany("DELETE FROM passages WHERE chunk_id = ?", ((c.chunk_id,) for c in chunks))
             self._db.executemany("INSERT INTO passages(chunk_id, tokens) VALUES (?, ?)", self._rows(chunks))
+
+    def chunk_count(self) -> int:
+        with self._lock:
+            row = self._db.execute("SELECT COUNT(*) FROM passages").fetchone()
+            return int(row[0]) if row else 0
 
     def remove_chunks(self, chunk_ids: List[str]) -> None:
         with self._lock, self._db:

@@ -5,10 +5,16 @@ from api.pdf_preview import render_document_page
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from config import settings
+from ingestion.text_cleaner import TextCleaner
 from starlette.concurrency import run_in_threadpool
 from storage.admin_state import audit, read_options
-from storage.db import get_db
-from storage.knowledge_archive import archive_document, tombstone
+from storage.db import get_session_factory
+from storage.knowledge_archive import (
+    DurableStorageError,
+    persist_document_durably,
+    require_durable_storage,
+    tombstone_document_durably,
+)
 from schemas.auth import UserProfile
 from schemas.document import (
     DocumentDetailResponse,
@@ -34,11 +40,10 @@ async def upload_documents(
     files: List[UploadFile] = File(..., description="PDF or .docx files to ingest"),
     current_user: UserProfile = Depends(require_admin),
     doc_service: DocumentService = Depends(get_document_service),
-    db=Depends(get_db),
 ):
     """
     Ingest PDF and .docx documents into the PerfusionGPT knowledge base.
-    Requires administrator authentication.
+    Requires administrator authentication and verified durable database storage.
     Validates file extensions and size incrementally, extracts PDF text with PyMuPDF
     or Word text from its OOXML archive,
     performs structure-aware chunking, generates embeddings, and indexes in FAISS and BM25.
@@ -49,13 +54,18 @@ async def upload_documents(
             detail="No files uploaded. Please provide a PDF or .docx file."
         )
 
+    try:
+        await run_in_threadpool(require_durable_storage)
+    except DurableStorageError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
     max_bytes = min(read_options().get("max_pdf_mb", settings.MAX_UPLOAD_SIZE_MB), settings.MAX_UPLOAD_SIZE_MB) * 1024 * 1024
     if len(files) > 10:
         raise HTTPException(413, "Upload at most 10 documents at a time.")
     batch_bytes = 0
     prepared_files = []
     for f in files:
-        filename = f.filename or "unknown"
+        filename = TextCleaner.sanitize_text(f.filename or "unknown") or "unknown"
         # Validate upload size incrementally in chunks before buffering entire payload in RAM
         total_read = 0
         chunks = []
@@ -77,15 +87,40 @@ async def upload_documents(
         file_bytes = b"".join(chunks)
         prepared_files.append((file_bytes, filename))
 
-    batch_response = await run_in_threadpool(doc_service.process_batch, prepared_files)
-    if db is not None:
-        for result in batch_response.results:
+    def _process_and_persist_batch():
+        results = []
+        for file_bytes, filename in prepared_files:
+            result = doc_service.process_pdf_file(file_bytes, filename)
             if result.processing_status == "indexed":
-                archive_document(db, doc_service, result.document_id)
-                audit(db, current_user.sub, "pdf_uploaded", result.document_id)
+                try:
+                    persist_document_durably(
+                        doc_service,
+                        result.document_id,
+                        file_bytes,
+                        actor=current_user.sub,
+                        action="pdf_uploaded",
+                    )
+                except DurableStorageError:
+                    doc_service.rollback_document(result.document_id)
+                    raise
             elif result.processing_status == "failed":
-                audit(db, current_user.sub, "pdf_index_failed")
-        db.commit()
+                factory = get_session_factory()
+                if factory:
+                    with factory.begin() as audit_db:
+                        audit(audit_db, current_user.sub, "pdf_index_failed")
+            results.append(result)
+        total_failed = sum(1 for r in results if r.processing_status == "failed")
+        total_uploaded = len(results) - total_failed
+        return DocumentUploadBatchResponse(
+            results=results,
+            total_uploaded=total_uploaded,
+            total_failed=total_failed,
+        )
+
+    try:
+        batch_response = await run_in_threadpool(_process_and_persist_batch)
+    except DurableStorageError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
     # If all uploaded files failed, return 400 Bad Request with details
     if batch_response.total_failed > 0 and batch_response.total_uploaded == 0:
@@ -189,23 +224,22 @@ def delete_document(
     document_id: str,
     current_user: UserProfile = Depends(require_admin),
     doc_service: DocumentService = Depends(get_document_service),
-    db=Depends(get_db),
 ):
     """
     Remove a document from the active knowledge base, delete its stored file,
     and rebuild vector and keyword indices to ensure its passages are completely excluded.
-    Requires verified user authentication.
+    Requires verified administrator authentication and durable tombstone persistence.
     """
-    deleted = doc_service.delete_document(document_id)
-    if not deleted:
+    if not doc_service.metadata_store.get_document(document_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Document with ID '{document_id}' not found."
         )
-    if db is not None:
-        tombstone(db, document_id)
-        audit(db, current_user.sub, "pdf_deleted", document_id)
-        db.commit()
+    try:
+        tombstone_document_durably(document_id, actor=current_user.sub)
+    except DurableStorageError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    doc_service.delete_document(document_id)
     return {
         "status": "success",
         "message": f"Document '{document_id}' successfully removed from knowledge base and indices.",

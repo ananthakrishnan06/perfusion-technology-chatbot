@@ -17,7 +17,13 @@ from storage.admin_state import BOOTSTRAP_ID, audit, options
 from storage.admin_models import AccountControl, AdminSetting, AppSession, AuditEvent, UsageEvent, utcnow
 from storage.db import get_db
 from storage.db_models import Conversation, Memory, Message, User
-from storage.knowledge_archive import archive_document, tombstone
+from storage.knowledge_archive import (
+    DurableStorageError,
+    persist_document_durably,
+    require_durable_storage,
+    tombstone_document_durably,
+    update_categories_durably,
+)
 from config import settings
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -358,6 +364,7 @@ from fastapi import File, Form, UploadFile
 from api.dependencies import get_document_service
 from ingestion.pdf_loader import PDFLoader, PDFProcessingError
 from ingestion.docx_loader import DocxLoader
+from ingestion.text_cleaner import TextCleaner
 import uuid
 
 
@@ -369,14 +376,18 @@ class Categories(BaseModel):
     topic: str = Field("", max_length=100)
 
 
-def store_categories(service, doc_id, categories):
+def _require_document(service, doc_id):
     doc = service.metadata_store.get_document(doc_id)
     if not doc:
         raise HTTPException(404, "Document not found.")
-    if categories:
-        updated = doc.model_copy(update=categories.model_dump())
-        service.metadata_store.add_document(updated, service.metadata_store.get_all_chunks([doc_id]))
     return doc
+
+
+def _ensure_durable_storage():
+    try:
+        return require_durable_storage()
+    except DurableStorageError as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 @router.get("/documents")
@@ -387,15 +398,19 @@ def admin_documents(admin=Depends(require_admin), service=Depends(get_document_s
 @router.patch("/documents/{doc_id}")
 def categorize(doc_id: str, categories: Categories, admin=Depends(require_admin),
                db: Session = Depends(admin_db), service=Depends(get_document_service)):
-    doc = store_categories(service, doc_id, categories)
-    archive_document(db, service, doc_id)
-    audit(db, admin.sub, "pdf_categories_updated", doc_id)
-    db.commit()
-    return {"id": doc.document_id}
+    _require_document(service, doc_id)
+    db.rollback()
+    try:
+        updated = update_categories_durably(service, doc_id, categories.model_dump(), actor=admin.sub)
+    except DurableStorageError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if not updated:
+        raise HTTPException(404, "Document not found.")
+    return {"id": updated.document_id}
 
 
 def document_path(service, doc_id):
-    doc = store_categories(service, doc_id, None)
+    doc = _require_document(service, doc_id)
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", doc_id):
         raise HTTPException(404, "Document not found.")
     path = service.document_path(doc)
@@ -409,10 +424,12 @@ def preview(doc_id: str, page: int = 1, admin=Depends(require_admin), service=De
     _, path = document_path(service, doc_id)
     return render_document_page(path, page)
 
-def index_pdf(service, db, admin, data, name, categories):
+
+def index_pdf_locally(service, data, name, categories):
     from schemas.document import DocumentMetadata
     import hashlib
     result = service.process_pdf_file(data, name, categories.model_dump())
+    audit_action = None
     if result.processing_status == "indexed" and not result.chunk_count:
         message = ("The document has no readable text. Check the file and try again."
                    if name.lower().endswith(".docx") else
@@ -425,9 +442,9 @@ def index_pdf(service, db, admin, data, name, categories):
         }), [])
         result.processing_status = "failed"
         result.error_details = message
-        audit(db, admin.sub, "pdf_index_failed", result.document_id)
+        audit_action = "pdf_index_failed"
     elif result.processing_status == "indexed":
-        audit(db, admin.sub, "pdf_uploaded", result.document_id)
+        audit_action = "pdf_uploaded"
     elif result.processing_status == "failed":
         doc_id = str(uuid.uuid4())
         service.documents_dir.mkdir(parents=True, exist_ok=True)
@@ -437,10 +454,8 @@ def index_pdf(service, db, admin, data, name, categories):
                                   status="failed", error_message=result.error_details, **categories.model_dump())
         service.metadata_store.add_document(failed, [])
         result.document_id = doc_id
-        audit(db, admin.sub, "pdf_index_failed", doc_id)
-    if result.processing_status in {"indexed", "failed"}:
-        archive_document(db, service, result.document_id)
-    return result
+        audit_action = "pdf_index_failed"
+    return result, audit_action
 
 
 @router.post("/documents/upload")
@@ -453,12 +468,16 @@ def upload_documents(files: list[UploadFile] = File(...), categories: str = Form
     if not 1 <= len(files) <= 10 or (replace and len(files) != 1):
         raise HTTPException(400, "Choose up to ten documents, or one when replacing.")
     if replace:
-        store_categories(service, replace, None)
+        _require_document(service, replace)
     limit = min(options(db).get("max_pdf_mb", settings.MAX_UPLOAD_SIZE_MB), settings.MAX_UPLOAD_SIZE_MB)*1024*1024
+    # End the read transaction before CPU-heavy extraction and embedding so DB connections do not go stale.
+    db.rollback()
+    _ensure_durable_storage()
     remaining = limit
     prepared = []
     for file in files:
-        name = re.split(r"[/\\]", file.filename or "")[-1][:200]
+        raw_name = re.split(r"[/\\]", file.filename or "")[-1][:200]
+        name = TextCleaner.sanitize_text(raw_name).strip() or "document"
         data = file.file.read(remaining+1)
         remaining -= len(data)
         if remaining < 0:
@@ -476,12 +495,23 @@ def upload_documents(files: list[UploadFile] = File(...), categories: str = Form
 
     results = []
     for data, name in prepared:
-        result = index_pdf(service, db, admin, data, name, tags)
-        if replace and result.processing_status == "indexed":
-            service.delete_document(replace)
-            tombstone(db, replace)
-            audit(db, admin.sub, "pdf_replaced", replace)
-        db.commit()
+        result, audit_action = index_pdf_locally(service, data, name, tags)
+        replace_id = replace if (replace and result.processing_status == "indexed" and result.document_id != replace) else None
+        if result.processing_status in {"indexed", "failed"}:
+            try:
+                persist_document_durably(
+                    service,
+                    result.document_id,
+                    data,
+                    actor=admin.sub,
+                    action=audit_action or "pdf_uploaded",
+                    replace_id=replace_id,
+                )
+            except DurableStorageError as exc:
+                service.rollback_document(result.document_id)
+                raise HTTPException(503, str(exc)) from exc
+            if replace_id:
+                service.delete_document(replace_id)
         results.append(result)
     return results
 
@@ -492,20 +522,38 @@ def reprocess(doc_id: str, admin=Depends(require_admin), db: Session = Depends(a
     doc, path = document_path(service, doc_id)
     if doc.status != "failed":
         raise HTTPException(409, "Only failed documents can be reprocessed.")
-    result = index_pdf(service, db, admin, path.read_bytes(), doc.filename, Categories(**doc.model_dump()))
-    if result.document_id not in {doc_id, "unassigned"}:
-        service.delete_document(doc_id)
-        tombstone(db, doc_id)
-    audit(db, admin.sub, "pdf_reprocessed" if result.processing_status == "indexed" else "pdf_index_failed", doc_id)
-    db.commit()
+    db.rollback()
+    _ensure_durable_storage()
+    raw_bytes = path.read_bytes()
+    result, _ = index_pdf_locally(service, raw_bytes, doc.filename, Categories(**doc.model_dump()))
+    replace_old = doc_id if result.document_id not in {doc_id, "unassigned"} else None
+    action = "pdf_reprocessed" if result.processing_status == "indexed" else "pdf_index_failed"
+    if result.processing_status in {"indexed", "failed"}:
+        try:
+            persist_document_durably(
+                service,
+                result.document_id,
+                raw_bytes,
+                actor=admin.sub,
+                action=action,
+                replace_id=replace_old,
+            )
+        except DurableStorageError as exc:
+            if result.document_id != doc_id:
+                service.rollback_document(result.document_id)
+            raise HTTPException(503, str(exc)) from exc
+        if replace_old:
+            service.delete_document(replace_old)
     return result
 
 
 @router.delete("/documents/{doc_id}")
 def remove_pdf(doc_id: str, admin=Depends(require_admin), db: Session = Depends(admin_db), service=Depends(get_document_service)):
-    if not service.delete_document(doc_id):
-        raise HTTPException(404, "Document not found.")
-    tombstone(db, doc_id)
-    audit(db, admin.sub, "pdf_deleted", doc_id)
-    db.commit()
+    _require_document(service, doc_id)
+    db.rollback()
+    try:
+        tombstone_document_durably(doc_id, actor=admin.sub)
+    except DurableStorageError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    service.delete_document(doc_id)
     return {"ok": True}

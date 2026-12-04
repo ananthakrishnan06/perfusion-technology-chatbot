@@ -231,11 +231,18 @@ function upload(files, tags, progress, status, replacement = "") {
     };
     xhr.onerror = () => reject(new Error("Check your connection and try again."));
     xhr.onload = () => {
-      if (xhr.status===401) location.replace("/");
+      if (xhr.status===401) { location.replace("/"); return; }
       if (xhr.status>=200 && xhr.status<300) resolve(xhr.response);
       else if (xhr.status === 413) reject(new Error("The files are too large. Try uploading fewer or smaller files."));
       else if (xhr.status === 422) reject(new Error("Choose a valid PDF or .docx file and check the categories."));
-      else reject(new Error("Please try again."));
+      else {
+        const detail = xhr.response && (xhr.response.detail || xhr.response.message);
+        if (xhr.status === 503) {
+          reject(new Error(typeof detail === "string" && detail.trim() ? detail.trim() : "Durable storage is unavailable. Your upload was not saved."));
+        } else {
+          reject(new Error(typeof detail === "string" && detail.trim() && xhr.status < 500 ? detail.trim() : "The upload could not be saved. Please try again."));
+        }
+      }
     };
     xhr.send(form);
   });

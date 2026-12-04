@@ -10,12 +10,22 @@ class TextCleaner:
     """
 
     @staticmethod
+    def sanitize_text(text: str) -> str:
+        """Remove NUL bytes and unpaired surrogates for valid UTF-8 and DB storage."""
+        if not text:
+            return ""
+        cleaned = text.replace("\x00", "")
+        return cleaned.encode("utf-8", errors="replace").decode("utf-8")
+
+    @staticmethod
     def normalize_whitespace(text: str) -> str:
         """
         Normalize excessive spaces and tabs without destroying paragraph breaks.
         """
         if not text:
             return ""
+
+        text = TextCleaner.sanitize_text(text)
 
         # Normalize line endings
         text = text.replace("\r\n", "\n").replace("\r", "\n")

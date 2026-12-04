@@ -7,6 +7,7 @@ from xml.etree import ElementTree
 
 from config import settings
 from ingestion.pdf_loader import ExtractedPage, PDFProcessingError
+from ingestion.text_cleaner import TextCleaner
 
 
 class DocxLoader:
@@ -57,7 +58,7 @@ class DocxLoader:
                     pieces.append("\t")
                 elif node.tag in {cls.WORD + "br", cls.WORD + "cr"}:
                     pieces.append("\n")
-            text = "".join(pieces).strip()
+            text = TextCleaner.sanitize_text("".join(pieces)).strip()
             if text:
                 total_chars += len(text)
                 if total_chars > cls.MAX_TEXT_CHARS:

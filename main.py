@@ -13,7 +13,7 @@ from api.routes_chat import router as chat_router
 from api.routes_study import router as study_router
 from api.routes_auth import router as auth_router
 from api.routes_conversations import router as conversations_router
-from storage.db import init_db
+from storage.db import init_db, is_db_configured
 from api.routes_admin import router as admin_router
 from api.usage_monitor import monitor_usage
 from api.dependencies import get_container
@@ -34,8 +34,12 @@ async def lifespan(app: FastAPI):
     """
     logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}...")
     settings.ensure_directories()
-    # Initialize PostgreSQL database if configured
+    # Initialize PostgreSQL database if configured (with brief retry for cold serverless databases)
     db_ready = init_db()
+    if not db_ready and is_db_configured():
+        import time
+        time.sleep(1.0)
+        db_ready = init_db()
     # Trigger singleton container creation and index loading
     container = get_container()
     logger.info(
@@ -47,11 +51,20 @@ async def lifespan(app: FastAPI):
     if db_ready:
         from storage.knowledge_archive import restore_library
         restore_library(container.document_service)
+    elif is_db_configured():
+        logger.error("PostgreSQL database unavailable at startup; archived uploads could not be restored.")
     chunk_ids = {chunk.chunk_id for chunk in container.metadata_store.get_all_chunks()}
     normalized = container.document_service.normalize_existing_chunks()
     if normalized or chunk_ids != container.vector_store.chunk_id_set or len(chunk_ids) != container.vector_store.total_vectors:
         logger.warning("Knowledge metadata and vector index differ. Rebuilding search indexes.")
         container.document_service.rebuild_indices()
+    elif container.keyword_search.chunk_count() != len(chunk_ids):
+        logger.warning("Keyword search index differs from metadata. Syncing BM25 index.")
+        container.document_service._sync_bm25_from_store()
+    logger.info(
+        f"Active knowledge base ready: {len(container.metadata_store.documents)} documents, "
+        f"{len(container.metadata_store.chunks)} chunks, {container.vector_store.total_vectors} vectors in FAISS."
+    )
     yield
     logger.info(f"Shutting down {settings.APP_NAME}...")
 
