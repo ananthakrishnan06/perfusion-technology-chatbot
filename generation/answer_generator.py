@@ -45,8 +45,12 @@ def clean_generated_answer(text: str) -> str:
     # Standalone page citations like (p. 12), (pp. 12-14), (page 6)
     cleaned = re.sub(r'\(\s*p(?:p|age|ages)?\.?\s*\d+(?:\s*[-–]\s*\d+)?\s*\)', '', cleaned)
     cleaned = re.sub(r'\[\s*p(?:p|age|ages)?\.?\s*\d+(?:\s*[-–]\s*\d+)?\s*\]', '', cleaned)
+    # Strip model/tool citation markers such as 【5†L9-L10】, 【4:0†source】, 【1】
+    cleaned = re.sub(r'\u3010[^\u3011\n]*\u3011', '', cleaned)
+    cleaned = re.sub(r'\u3016[^\u3017\n]*\u3017', '', cleaned)
+    cleaned = re.sub(r'[\u3010\u3011\u3016\u3017]', '', cleaned)
 
-    # Clean double spaces before punctuation from stripped parens
+    # Clean double spaces before punctuation from stripped parens/markers
     cleaned = re.sub(r'[ \t]+\.', '.', cleaned)
     cleaned = re.sub(r'[ \t]+,', ',', cleaned)
     cleaned = re.sub(r'[ \t]{2,}', ' ', cleaned)

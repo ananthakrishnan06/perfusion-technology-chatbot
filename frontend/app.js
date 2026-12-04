@@ -649,7 +649,23 @@ function markdownToSafeHtml(text) {
   return escapeHtml(text).replace(/\n/g, '<br>');
 }
 
+function stripModelCitationArtifacts(text, streaming = false) {
+  if (!text) return '';
+  let cleaned = String(text)
+    .replace(/\u3010[^\u3011\n]*\u3011/g, '')
+    .replace(/\u3016[^\u3017\n]*\u3017/g, '');
+  if (streaming) {
+    cleaned = cleaned.replace(/[\u3010\u3016][^\u3011\u3017\n]*$/, '');
+  } else {
+    cleaned = cleaned.replace(/[\u3010\u3011\u3016\u3017]/g, '');
+  }
+  return cleaned
+    .replace(/[ \t]+([.,])/g, '$1')
+    .replace(/([^\n \t])[ \t]{2,}/g, '$1 ');
+}
+
 function renderMarkdownSafely(text, streaming = false) {
+  text = stripModelCitationArtifacts(text, streaming);
   if (!text || !window.katex || !/[$\\]/.test(text)) return markdownToSafeHtml(text);
   // Protect formulas from Markdown's escape and emphasis rules. Only restore
   // them inside text nodes, after sanitizing the surrounding Markdown.

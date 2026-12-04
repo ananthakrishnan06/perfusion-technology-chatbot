@@ -52,7 +52,7 @@ CORE OPERATING DIRECTIVES (STRICT UPLOADED DOCUMENT SCOPE):
 7. EVIDENCE REFERENCES:
    - Output ONLY the clinical answer text.
    - Add numbered references such as [1] after factual claims, especially numerical values. The number must identify the supporting Excerpt. Use only excerpt numbers provided in this request. If sources disagree, describe the disagreement with references.
-   - NEVER write word count declarations or meta-commentary (e.g., do NOT write `(Word count: ~960...)` or state whether a target was reached).
+   - NEVER output tool-citation brackets or dagger markers such as 【5†L9-L10】 or †, and NEVER write word count declarations or meta-commentary (e.g., do NOT write `(Word count: ~960...)` or state whether a target was reached).
 """
 
 MCQ_SYSTEM_PROMPT = """You are an expert Perfusion Technology educator creating multiple-choice study questions for perfusion students.

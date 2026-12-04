@@ -350,4 +350,19 @@ def test_frontend_bugfix_markers_present():
     assert "recorder.mimeType || 'audio/webm'" in app_js
     assert "for (let i = 0; i < event.results.length; ++i)" in app_js
     assert "streamRes && streamRes.status >= 400" in app_js
+    assert "stripModelCitationArtifacts" in app_js
     assert 'location.replace("/app/")' in admin_js
+
+
+def test_clean_generated_answer_strips_tool_citation_brackets():
+    from generation.answer_generator import clean_generated_answer
+
+    raw = "Target ACT is >480 s 【5†L9-L10】. Heparin dose is 300-400 U/kg【4:0†source】 [1].\nNext line 【12】."
+    cleaned = clean_generated_answer(raw)
+    assert "\u3010" not in cleaned
+    assert "\u3011" not in cleaned
+    assert "\u2020" not in cleaned
+    assert "L9-L10" not in cleaned
+    assert "Target ACT is >480 s." in cleaned
+    assert "Heparin dose is 300-400 U/kg [1]." in cleaned
+    assert "Next line." in cleaned
