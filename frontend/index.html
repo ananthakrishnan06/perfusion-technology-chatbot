@@ -758,7 +758,7 @@
                   <div>
                     <h4 class="text-base font-editorial font-bold text-neutral-900">Perfusion Compendium & Monographs</h4>
                     <p class="text-xs text-neutral-600 mt-1 leading-relaxed">
-                      Review all indexed curriculum textbooks, surgical monographs, and institutional guideline manuals. Inspect document total pages, indexing health, and explore chapter-by-chapter summaries.
+                      Review all indexed curriculum textbooks, surgical monographs, and institutional guideline manuals. Inspect document length, indexing health, and explore chapter-by-chapter summaries.
                     </p>
                   </div>
                 </div>
@@ -1047,7 +1047,7 @@
               <thead class="bg-neutral-50 border-b border-subtleborder font-mono-code uppercase text-neutral-500">
                 <tr>
                   <th class="py-3 px-4">Study material</th>
-                  <th class="py-3 px-4">Total Pages</th>
+                  <th class="py-3 px-4">Pages / sections</th>
                   <th class="py-3 px-4">Status</th>
                   <th class="py-3 px-4 text-right">Action</th>
                 </tr>
@@ -1069,6 +1069,7 @@
             <button id="library-pdf-next" class="rounded border border-subtleborder px-2 py-1">Next</button>
           </div>
           <img id="library-pdf-image" hidden alt="PDF page" class="mx-auto max-w-full">
+          <pre id="library-docx-text" hidden class="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed bg-neutral-50 p-4 rounded-lg"></pre>
         </dialog>
       </section>
 
@@ -1208,7 +1209,7 @@
       </div>
 
       <div class="space-y-1">
-        <p class="text-[10px] font-mono-code text-neutral-400 uppercase tracking-widest font-semibold">Authentic PDF Page</p>
+        <p class="text-[10px] font-mono-code text-neutral-400 uppercase tracking-widest font-semibold">Source document reference</p>
         <p id="drawer-page" class="text-sm font-bold text-amber-800"></p>
       </div>
 
@@ -1465,6 +1466,6 @@
 
   <script src="config.js?v=3"></script>
   <script src="vendor/katex/katex.min.js"></script>
-  <script src="app.js?v=17"></script>
+  <script src="app.js?v=19"></script>
 </body>
 </html>

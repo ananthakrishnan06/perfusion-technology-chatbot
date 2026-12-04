@@ -119,9 +119,15 @@ function select(values) {
   return node;
 }
 const documentStatus = {indexed:"Ready to use", failed:"Needs attention", processing:"Getting ready", already_indexed:"Already in the library"};
+function documentType(filename) { return /\.docx$/i.test(filename || "") ? "DOCX" : "PDF"; }
+function documentName(document) {
+  const label = tag("div");
+  label.append(tag("span", document.filename), tag("small", " · " + documentType(document.filename)));
+  return label;
+}
 const accountStatus = {active:"Active", blocked:"Temporarily blocked", suspended:"Suspended"};
 const sessionStatus = {online:"Online", offline:"Offline", revoked:"Signed out", expired:"Expired"};
-const usageLabels = {chat:"Chat",chat_stream:"Chat",study:"Quiz",voice:"Voice transcription",pdf_preview:"PDF page viewed",pdf_download:"PDF downloaded"};
+const usageLabels = {chat:"Chat",chat_stream:"Chat",study:"Quiz",voice:"Voice transcription",pdf_preview:"Document viewed",pdf_download:"Document downloaded"};
 
 function date(value) { return value ? new Date(value).toLocaleString() : "Unavailable"; }
 function refresh() { return show(active); }
@@ -162,13 +168,13 @@ function chart(title, data, line = false) {
 async function overview() {
   const [metrics, usage] = await Promise.all([data("/admin/overview"),data("/admin/usage").catch(() => null)]);
   const cards = tag("div"); cards.className = "cards";
-  const titles = {users:"People registered",active:"People online",indexed:"PDFs ready to use",today:"Activities today"};
+  const titles = {users:"People registered",active:"People online",indexed:"Documents ready to use",today:"Activities today"};
   for (const [key,label] of Object.entries(titles)) {
     const card = tag("div"); card.className = "card";
     card.append(tag("span",label),tag("strong",metrics[key] ?? "Unavailable")); cards.append(card);
   }
   const charts = tag("div"); charts.className = "charts";
-  if (usage) charts.append(chart("Activity by day",usage.daily),chart("People active by day",usage.active_users),chart("PDFs added by day",usage.uploads));
+  if (usage) charts.append(chart("Activity by day",usage.daily),chart("People active by day",usage.active_users),chart("Documents added by day",usage.uploads));
   else charts.append(tag("p","Activity is temporarily unavailable."));
   const tasks = panel("Quick actions");
   tasks.classList.add("quick-actions");
@@ -183,7 +189,7 @@ async function overview() {
   const activity = tag("section");
   activity.append(tag("h2", "Activity over the last 30 days"), charts);
   const totals = tag("p", [metrics.pdfs,metrics.requests,metrics.failed].every(Number.isFinite)
-    ? metrics.pdfs+" PDFs uploaded · "+metrics.requests+" questions asked · "+metrics.failed+" without an answer"
+    ? metrics.pdfs+" documents uploaded · "+metrics.requests+" questions asked · "+metrics.failed+" without an answer"
     : "");
   totals.className = "overview-totals";
   return [tasks,cards,activity,totals];
@@ -221,18 +227,18 @@ function upload(files, tags, progress, status, replacement = "") {
       if (xhr.status===401) location.replace("/");
       if (xhr.status>=200 && xhr.status<300) resolve(xhr.response);
       else if (xhr.status === 413) reject(new Error("The files are too large. Try uploading fewer or smaller files."));
-      else if (xhr.status === 422) reject(new Error("Choose a valid PDF and check the categories."));
+      else if (xhr.status === 422) reject(new Error("Choose a valid PDF or .docx file and check the categories."));
       else reject(new Error("The upload didn’t finish. Please try again."));
     };
     xhr.send(form);
   });
 }
 function uploader(doc) {
-  const box = panel(doc ? "Replace PDF" : "Upload PDFs");
+  const box = panel(doc ? "Replace document" : "Upload documents");
   const [fields, values] = categoryFields(doc);
-  const drop = tag("label","Drop PDF files here or choose files"); drop.className="drop";
+  const drop = tag("label","Drop PDF or .docx files here, or choose files"); drop.className="drop";
   const picker = tag("input");
-  picker.type="file"; picker.accept=".pdf,application/pdf"; picker.multiple=!doc; drop.append(picker);
+  picker.type="file"; picker.accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"; picker.multiple=!doc; drop.append(picker);
   const status=tag("p"), progress=tag("progress"); progress.max=1; progress.hidden=true;
   let selected=[];
   function choose(files){selected=Array.from(files);status.textContent=selected.map(f=>f.name).join(", ");}
@@ -243,11 +249,11 @@ function uploader(doc) {
   const organize = tag("details");
   organize.append(tag("summary", "Add categories (optional)"), fields);
   box.append(drop,status,organize,progress,primaryButton(doc ? "Upload replacement" : "Add to library",async()=>{
-    if (!selected.length || (doc && selected.length!==1)) throw new Error("Choose a PDF first.");
+    if (!selected.length || (doc && selected.length!==1)) throw new Error("Choose a PDF or .docx file first.");
     progress.hidden=false;progress.value=0;
     try {
       const result=await upload(selected,values(),progress,status,doc?.document_id);
-      notify(result.map(row=>row.original_filename+" · "+(documentStatus[row.processing_status] ?? "Check the library")).join(", "));
+      notify(result.map(row=>documentType(row.original_filename)+" "+row.original_filename+" · "+(row.processing_status==="indexed" ? "Uploaded and ready in the chatbot library" : documentStatus[row.processing_status] ?? "Check the library")).join(", "));
       if (dialog.open) dialog.close();
       if (active === "Overview") await show("Study materials");
       else await refresh();
@@ -257,21 +263,27 @@ function uploader(doc) {
 }
 async function documents() {
   const rows=await data("/admin/documents");
-  const [searchLabel,search]=field("Search PDFs","search","","search");
+  const [searchLabel,search]=field("Search documents","search","","search");
   const [subjectLabel,subject]=field("Subject or module","category");
-  const status=select([["","All PDFs"],["indexed","Ready to use"],["failed","Needs attention"]]);
+  const status=select([["","All documents"],["indexed","Ready to use"],["failed","Needs attention"]]);
   status.setAttribute("aria-label","Processing status");
   const listing=tag("div");
   function draw() {
     const q=search.value.toLowerCase(), filter=subject.value.toLowerCase();
-    listing.replaceChildren(table(["Document","Categories","Size","Uploaded","Pages","Status","Actions"],rows.filter(d=>
+    listing.replaceChildren(table(["Document","Categories","Size","Uploaded","Pages / sections","Status","Actions"],rows.filter(d=>
       d.filename.toLowerCase().includes(q)&&(!status.value||d.status===status.value)&&[d.subject,d.module].join(" ").toLowerCase().includes(filter)
-    ).map(d=>[d.filename,categories.map(key=>d[key]).filter(Boolean).join(" / "),Math.ceil(d.file_size_bytes/1024)+" KB",date(d.uploaded_at),d.total_pages,documentStatus[d.status] ?? "Unavailable",container(
+    ).map(d=>[documentName(d),categories.map(key=>d[key]).filter(Boolean).join(" / "),Math.ceil(d.file_size_bytes/1024)+" KB",date(d.uploaded_at),d.total_pages,documentStatus[d.status] ?? "Unavailable",container(
       button("Preview",async()=>{
-        const image=tag("img");image.alt="PDF page";
-        const [label,page]=field("Page","page",1,"number");page.min=1;page.max=d.total_pages||1;
-        async function load(){const res=await api("/admin/documents/"+d.document_id+"/preview?page="+encodeURIComponent(page.value));if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=URL.createObjectURL(await res.blob());image.src=previewUrl;}
-        await load();content.replaceChildren(tag("h2",d.filename),label,button("Show page",load),image);dialog.showModal();
+        const isWord=/\.docx$/i.test(d.filename);
+        const display=tag(isWord?"pre":"img");
+        if(isWord)display.className="document-text-preview";else display.alt="PDF page";
+        const [label,page]=field(isWord?"Section":"Page","page",1,"number");page.min=1;page.max=d.total_pages||1;
+        async function load(){
+          const res=await api("/admin/documents/"+d.document_id+"/preview?page="+encodeURIComponent(page.value));
+          if(isWord)display.textContent=await res.text();
+          else{if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=URL.createObjectURL(await res.blob());display.src=previewUrl;}
+        }
+        await load();content.replaceChildren(tag("h2",d.filename),label,button(isWord?"Show section":"Show page",load),display);dialog.showModal();
       }),
       button("Edit categories",()=>{const [fields,values]=categoryFields(d);content.replaceChildren(fields,button("Save",async()=>{await data("/admin/documents/"+d.document_id,values(),"PATCH");dialog.close();await refresh();}));dialog.showModal();}),
       button("Replace",()=>{content.replaceChildren(uploader(d));dialog.showModal();}),
@@ -280,7 +292,7 @@ async function documents() {
     )])));
   }
   search.oninput=draw;subject.oninput=draw;status.onchange=draw;draw();
-  return [container(primaryButton("Add PDFs", () => {
+  return [container(primaryButton("Add documents", () => {
     content.replaceChildren(uploader());
     dialog.showModal();
   })),container(searchLabel,subjectLabel,status),listing];
@@ -354,7 +366,7 @@ async function analytics(userId="") {
         card.append(tag("span",label),tag("strong",value)); cards.append(card);
       }
       const charts=tag("div");charts.className="charts";
-      const timeline=[["Daily activity","daily"],["Weekly activity","weekly"],["Monthly activity","monthly"],["Busiest hours (UTC)","hourly"],["Most used PDFs","documents"],["Subjects","subjects"],["Modules","modules"]];
+      const timeline=[["Daily activity","daily"],["Weekly activity","weekly"],["Monthly activity","monthly"],["Busiest hours (UTC)","hourly"],["Most used documents","documents"],["Subjects","subjects"],["Modules","modules"]];
       if (!selectedId) timeline.push(["Active users","active_users"],["Document uploads","uploads"]);
       for (const [title,key] of timeline) {
         if (Object.keys(values[key] ?? {}).length) charts.append(chart(title,values[key]));
@@ -370,7 +382,7 @@ async function analytics(userId="") {
         const events=values.recent ?? [];
         if (events.length) {
           if (values.total>events.length) recent.append(tag("p","Showing the latest "+events.length+" activities. Download the report for the full date range."));
-          recent.append(table(["When","Activity","Result","Response time","PDFs"],events.map(event=>[
+          recent.append(table(["When","Activity","Result","Response time","Documents"],events.map(event=>[
             date(event.at),usageLabels[event.operation] ?? "Other activity",event.success?"Completed":"Failed",
             (event.elapsed_ms/1000).toFixed(1)+" s",event.documents.join(", ") || "—"
           ])));
@@ -379,7 +391,7 @@ async function analytics(userId="") {
         }
         result.replaceChildren(cards,period,details,recent,charts);
       } else {
-        details.append(table(["Name","Total","Chat","Quizzes","Voice","PDF pages","PDF downloads","Failed","Last used",""],people.map(person=>[
+        details.append(table(["Name","Total","Chat","Quizzes","Voice","Document views","Downloads","Failed","Last used",""],people.map(person=>[
           person.name,person.total,person.operations.chat ?? 0,person.operations.study ?? 0,person.operations.voice ?? 0,
           person.operations.pdf_preview ?? 0,person.operations.pdf_download ?? 0,person.failed,date(person.last_activity),
           button("View activity",()=>{
@@ -412,20 +424,20 @@ async function logs() {
   const titles=new Map(files.map(file=>[file.document_id,file.filename]));
   const actions={
     admin_login:"Signed in",admin_logout:"Signed out",admin_password_changed:"Changed password",
-    pdf_uploaded:"Added a PDF",pdf_index_failed:"A PDF couldn’t be prepared",pdf_validation_failed:"A PDF couldn’t be uploaded",
-    pdf_replaced:"Replaced a PDF",pdf_deleted:"Removed a PDF",pdf_reprocessed:"Prepared a PDF again",pdf_categories_updated:"Changed PDF categories",
+    pdf_uploaded:"Added a document",pdf_index_failed:"A document couldn’t be prepared",pdf_validation_failed:"A document couldn’t be uploaded",
+    pdf_replaced:"Replaced a document",pdf_deleted:"Removed a document",pdf_reprocessed:"Prepared a document again",pdf_categories_updated:"Changed document categories",
     user_suspend:"Suspended an account",user_reactivate:"Restored account access",user_block:"Temporarily blocked an account",
     user_limit:"Changed a daily limit",user_delete:"Deleted an account",user_logout:"Signed out a member",
     session_revoked:"Signed out a device",normal_sessions_revoked:"Signed out all members",settings_updated:"Updated settings"
   };
   return [table(["When","What happened","Administrator","Item"],rows.map(row=>[
     date(row.at),actions[row.action] ?? "Made a change",names.get(row.actor) ?? "Administrator",
-    row.target ? (names.get(row.target) ?? titles.get(row.target) ?? (row.action.startsWith("pdf_") ? "PDF" : "Member")) : "—"
+    row.target ? (names.get(row.target) ?? titles.get(row.target) ?? (row.action.startsWith("pdf_") ? "Document" : "Member")) : "—"
   ]))];
 }
 async function settings() {
   const config=await data("/admin/settings");
-  const keys={max_pdf_mb:"Largest PDF upload (MB)",daily_requests:"Daily questions per person",registrations:"Allow new accounts",maintenance:"Pause the chatbot for maintenance",session_minutes:"Keep people signed in (minutes)"};
+  const keys={max_pdf_mb:"Largest document upload (MB)",daily_requests:"Daily questions per person",registrations:"Allow new accounts",maintenance:"Pause the chatbot for maintenance",session_minutes:"Keep people signed in (minutes)"};
   const fields=tag("div");fields.className="fields"; const inputs={};
   for(const [key,title] of Object.entries(keys)){
     const [label,input]=field(title,key,config[key],typeof config[key]==="boolean"?"checkbox":"number");fields.append(label);inputs[key]=input;

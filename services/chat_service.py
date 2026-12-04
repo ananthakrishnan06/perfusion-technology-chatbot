@@ -203,7 +203,7 @@ class ChatService:
                 fname = doc.filename
                 fname_stem = fname.rsplit(".", 1)[0] if "." in fname else fname
                 cleaned = search_query
-                for term in [fname, fname_stem, ".pdf", ".PDF"]:
+                for term in [fname, fname_stem, ".pdf", ".PDF", ".docx", ".DOCX"]:
                     cleaned = cleaned.replace(term, " ")
                 cleaned = cleaned.strip()
                 # Clean filler words that might be left after removing filename
@@ -416,7 +416,7 @@ class ChatService:
                 fname = doc.filename
                 fname_stem = fname.rsplit(".", 1)[0] if "." in fname else fname
                 cleaned = search_query
-                for term in [fname, fname_stem, ".pdf", ".PDF"]:
+                for term in [fname, fname_stem, ".pdf", ".PDF", ".docx", ".DOCX"]:
                     cleaned = cleaned.replace(term, " ")
                 cleaned = cleaned.strip()
                 if not cleaned:

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from api.pdf_preview import render_pdf_page
+from api.pdf_preview import render_document_page
 from api.routes_auth import SESSION_MAX_AGE_SECONDS, get_optional_current_user, hash_password, require_admin, verify_password
 from storage.admin_state import BOOTSTRAP_ID, audit, options
 from storage.admin_models import AccountControl, AdminSetting, AppSession, AuditEvent, UsageEvent, utcnow
@@ -357,6 +357,7 @@ def usage(start: str = "", end: str = "", user_id: str = "", export: bool = Fals
 from fastapi import File, Form, UploadFile
 from api.dependencies import get_document_service
 from ingestion.pdf_loader import PDFLoader, PDFProcessingError
+from ingestion.docx_loader import DocxLoader
 import uuid
 
 
@@ -393,41 +394,44 @@ def categorize(doc_id: str, categories: Categories, admin=Depends(require_admin)
     return {"id": doc.document_id}
 
 
-def pdf_path(service, doc_id):
+def document_path(service, doc_id):
     doc = store_categories(service, doc_id, None)
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", doc_id):
         raise HTTPException(404, "Document not found.")
-    path = service.documents_dir / (doc_id + ".pdf")
+    path = service.document_path(doc)
     if not path.is_file():
-        raise HTTPException(404, "The original PDF is unavailable on this server.")
+        raise HTTPException(404, "The original document is unavailable on this server.")
     return doc, path
 
 
 @router.get("/documents/{doc_id}/preview")
 def preview(doc_id: str, page: int = 1, admin=Depends(require_admin), service=Depends(get_document_service)):
-    _, path = pdf_path(service, doc_id)
-    return render_pdf_page(path, page)
+    _, path = document_path(service, doc_id)
+    return render_document_page(path, page)
 
 def index_pdf(service, db, admin, data, name, categories):
     from schemas.document import DocumentMetadata
     import hashlib
     result = service.process_pdf_file(data, name, categories.model_dump())
     if result.processing_status == "indexed" and not result.chunk_count:
+        message = ("The document has no readable text. Check the file and try again."
+                   if name.lower().endswith(".docx") else
+                   "The PDF has no extractable text. Enable OCR and reprocess.")
         doc = service.metadata_store.get_document(result.document_id)
         service.metadata_store.delete_document(result.document_id)
         service.metadata_store.add_document(doc.model_copy(update={
-            "status": "failed", "error_message": "The PDF has no extractable text. Enable OCR and reprocess.",
+            "status": "failed", "error_message": message,
             **categories.model_dump(),
         }), [])
         result.processing_status = "failed"
-        result.error_details = "The PDF has no extractable text. Enable OCR and reprocess."
+        result.error_details = message
         audit(db, admin.sub, "pdf_index_failed", result.document_id)
     elif result.processing_status == "indexed":
         audit(db, admin.sub, "pdf_uploaded", result.document_id)
     elif result.processing_status == "failed":
         doc_id = str(uuid.uuid4())
         service.documents_dir.mkdir(parents=True, exist_ok=True)
-        (service.documents_dir / (doc_id + ".pdf")).write_bytes(data)
+        (service.documents_dir / (doc_id + service.file_extension(name))).write_bytes(data)
         failed = DocumentMetadata(document_id=doc_id, filename=name, file_hash=hashlib.sha256(data).hexdigest(),
                                   file_size_bytes=len(data), total_pages=result.page_count, total_chunks=0,
                                   status="failed", error_message=result.error_details, **categories.model_dump())
@@ -440,14 +444,14 @@ def index_pdf(service, db, admin, data, name, categories):
 
 
 @router.post("/documents/upload")
-def upload_pdfs(files: list[UploadFile] = File(...), categories: str = Form("{}"), replace: str = Form(""),
+def upload_documents(files: list[UploadFile] = File(...), categories: str = Form("{}"), replace: str = Form(""),
                 admin=Depends(require_admin), db: Session = Depends(admin_db), service=Depends(get_document_service)):
     try:
         tags = Categories.model_validate_json(categories)
     except ValueError:
         raise HTTPException(422, "Invalid document categories.")
     if not 1 <= len(files) <= 10 or (replace and len(files) != 1):
-        raise HTTPException(400, "Choose up to ten PDFs, or one PDF when replacing.")
+        raise HTTPException(400, "Choose up to ten documents, or one when replacing.")
     if replace:
         store_categories(service, replace, None)
     limit = min(options(db).get("max_pdf_mb", settings.MAX_UPLOAD_SIZE_MB), settings.MAX_UPLOAD_SIZE_MB)*1024*1024
@@ -460,11 +464,14 @@ def upload_pdfs(files: list[UploadFile] = File(...), categories: str = Form("{}"
         if remaining < 0:
             raise HTTPException(413, "The upload exceeds the configured batch limit.")
         try:
-            PDFLoader.validate_pdf_bytes(data, name)
+            if name.lower().endswith(".docx"):
+                DocxLoader.validate_docx_bytes(data, name)
+            else:
+                PDFLoader.validate_pdf_bytes(data, name)
         except PDFProcessingError:
             audit(db, admin.sub, "pdf_validation_failed")
             db.commit()
-            raise HTTPException(422, "Upload a valid PDF within the configured limit.")
+            raise HTTPException(422, "Upload a valid PDF or .docx file within the configured limit.")
         prepared.append((data, name))
 
     results = []
@@ -482,7 +489,7 @@ def upload_pdfs(files: list[UploadFile] = File(...), categories: str = Form("{}"
 @router.post("/documents/{doc_id}/reprocess")
 def reprocess(doc_id: str, admin=Depends(require_admin), db: Session = Depends(admin_db),
               service=Depends(get_document_service)):
-    doc, path = pdf_path(service, doc_id)
+    doc, path = document_path(service, doc_id)
     if doc.status != "failed":
         raise HTTPException(409, "Only failed documents can be reprocessed.")
     result = index_pdf(service, db, admin, path.read_bytes(), doc.filename, Categories(**doc.model_dump()))

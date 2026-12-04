@@ -1329,8 +1329,9 @@ async function clearChat(confirmFirst = true) {
 function renderCitationsHtml(citations) {
   if (!citations || !Array.isArray(citations) || citations.length === 0) return '';
   const pills = citations.map((c, i) => {
-    const pageText = c.page ? `P.${c.page}` : '';
-    const src = (c.source || 'Curriculum Reference').replace(/\.pdf$/i, '');
+    const isWord = /\.docx$/i.test(c.source || '');
+    const pageText = c.page ? `${isWord ? 'Section ' : 'P.'}${c.page}` : '';
+    const src = (c.source || 'Curriculum Reference').replace(/\.(pdf|docx)$/i, '');
     const shortSrc = src.length > 24 ? src.slice(0, 22) + '…' : src;
     const citationData = escapeHtml(JSON.stringify(c));
     return `
@@ -1338,7 +1339,7 @@ function renderCitationsHtml(citations) {
         type="button"
         data-citation="${citationData}"
         class="inline-flex items-center space-x-1.5 bg-neutral-50 hover:bg-neutral-100 active:scale-95 border border-subtleborder rounded-md px-2 py-1 text-[10px] text-neutral-700 font-mono-code transition cursor-pointer shadow-2xs"
-        title="Inspect ${escapeHtml(c.source || '')} page ${c.page || 1}"
+        title="Inspect ${escapeHtml(c.source || '')} ${isWord ? 'section' : 'page'} ${c.page || 1}"
       >
         <i data-lucide="book-open" class="w-3 h-3 text-amber-700 flex-shrink-0"></i>
         <span class="truncate max-w-[130px] font-medium">[${i + 1}] ${escapeHtml(shortSrc)}</span>
@@ -1376,7 +1377,7 @@ function openCitationDrawer(index) {
   const excerptEl = document.getElementById('drawer-excerpt');
 
   if (sourceEl) sourceEl.textContent = citation.source;
-  if (pageEl) pageEl.textContent = `Original PDF Page ${citation.page}`;
+  if (pageEl) pageEl.textContent = `${/\.docx$/i.test(citation.source || '') ? 'Document section' : 'PDF page'} ${citation.page || 1}`;
   if (excerptEl) excerptEl.textContent = `"${citation.excerpt}"`;
 
   closeMobileSidebar();
@@ -1543,7 +1544,7 @@ async function loadDocuments() {
 
   tbody.innerHTML = `
     <tr>
-      <td colspan="5" class="py-6 text-center text-neutral-400">
+      <td colspan="4" class="py-6 text-center text-neutral-400">
         <div class="inline-block animate-spin w-5 h-5 border-2 border-darktext border-t-transparent rounded-full mb-2"></div>
         <p>Loading indexed textbooks and documents...</p>
       </td>
@@ -1563,7 +1564,7 @@ async function loadDocuments() {
     if (state.documents.length === 0) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="5" class="py-6 text-center text-neutral-400">
+          <td colspan="4" class="py-6 text-center text-neutral-400">
             No curriculum reference documents loaded yet.
           </td>
         </tr>
@@ -1573,6 +1574,7 @@ async function loadDocuments() {
 
     tbody.innerHTML = '';
     state.documents.forEach(doc => {
+      const fileType = /\.docx$/i.test(doc.filename) ? 'DOCX' : 'PDF';
       const tr = document.createElement('tr');
       tr.className = 'hover:bg-neutral-50/70 transition';
       tr.innerHTML = `
@@ -1580,19 +1582,20 @@ async function loadDocuments() {
           <i data-lucide="file-text" class="w-4 h-4 text-amber-700 flex-shrink-0"></i>
           <div class="min-w-0">
             <span class="block truncate max-w-56" title="${escapeHtml(doc.filename)}">${escapeHtml(doc.filename)}</span>
+            <span class="inline-flex mt-1 rounded border border-subtleborder bg-neutral-50 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-neutral-600">${fileType}</span>
             <span class="block text-[11px] text-neutral-500">${escapeHtml([doc.course, doc.semester, doc.subject, doc.module, doc.topic].filter(Boolean).join(' · '))}</span>
           </div>
         </td>
-        <td class="py-3 px-4 font-mono-code text-neutral-600">${doc.total_pages || '—'} pages</td>
+        <td class="py-3 px-4 font-mono-code text-neutral-600">${doc.total_pages || '—'} ${/\.docx$/i.test(doc.filename) ? 'sections' : 'pages'}</td>
         <td class="py-3 px-4">
           <span class="inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            <span>Active</span>
+            <span>Ready for chatbot</span>
           </span>
         </td>
         <td class="py-3 px-4 text-right">
           <div class="flex flex-wrap justify-end gap-x-3 gap-y-2 text-xs font-semibold text-amber-800">
-            ${doc.preview_available ? '<button type="button" data-action="read">Read PDF</button><button type="button" data-action="download">Download</button>' : ''}
+            ${doc.preview_available ? `<button type="button" data-action="read">Read ${fileType}</button><button type="button" data-action="download">Download ${fileType}</button>` : ''}
             <button type="button" data-action="ask">Ask about this</button>
           </div>
         </td>
@@ -1604,7 +1607,7 @@ async function loadDocuments() {
         }
         setQueryAndExecute('Summarize key principles in ' + doc.filename, doc.document_id, doc.filename);
       });
-      tr.querySelector('[data-action="read"]')?.addEventListener('click', () => openLibraryPdf(doc));
+      tr.querySelector('[data-action="read"]')?.addEventListener('click', () => openLibraryDocument(doc));
       const download = tr.querySelector('[data-action="download"]');
       download?.addEventListener('click', async () => {
         download.disabled = true;
@@ -1618,7 +1621,7 @@ async function loadDocuments() {
           link.click();
           setTimeout(() => URL.revokeObjectURL(url), 30000);
         } catch {
-          showToastNotification('Couldn’t download this PDF. Please try again.', 'error');
+          showToastNotification('Couldn’t download this document. Please try again.', 'error');
         } finally {
           download.disabled = false;
         }
@@ -1633,7 +1636,7 @@ async function loadDocuments() {
     if (fetchSeq !== documentFetchSeq || state.user?.sub !== userId) return;
     tbody.innerHTML = `
       <tr>
-        <td colspan="5" class="py-6 text-center text-rose-600">
+        <td colspan="4" class="py-6 text-center text-rose-600">
           Failed to load documents: ${escapeHtml(err.message)}
         </td>
       </tr>
@@ -1641,11 +1644,14 @@ async function loadDocuments() {
   }
 }
 
-function openLibraryPdf(doc) {
+function openLibraryDocument(doc) {
   const dialog = document.getElementById('library-pdf-dialog');
   const title = document.getElementById('library-pdf-title');
   const label = document.getElementById('library-pdf-page');
   const image = document.getElementById('library-pdf-image');
+  const wordText = document.getElementById('library-docx-text');
+  const isWord = /\.docx$/i.test(doc.filename);
+  const unit = isWord ? 'section' : 'page';
   const previous = document.getElementById('library-pdf-back');
   const next = document.getElementById('library-pdf-next');
   let page = 1;
@@ -1656,27 +1662,36 @@ function openLibraryPdf(doc) {
     controller.abort();
     image.hidden = true;
     image.removeAttribute('src');
+    wordText.hidden = true;
+    wordText.textContent = '';
     if (url) URL.revokeObjectURL(url);
   }, { once: true });
 
   async function read(pageNumber) {
     previous.disabled = next.disabled = true;
-    label.textContent = 'Loading page…';
+    label.textContent = `Loading ${unit}…`;
     try {
       const response = await apiFetch('/api/v1/documents/' + encodeURIComponent(doc.document_id) + '/preview?page=' + pageNumber,
         { signal: controller.signal });
-      if (!response.ok) throw new Error('Page unavailable');
-      const blob = await response.blob();
+      if (!response.ok) throw new Error('Section unavailable');
+      const content = isWord ? await response.text() : await response.blob();
       if (controller.signal.aborted) return;
-      if (url) URL.revokeObjectURL(url);
-      url = URL.createObjectURL(blob);
-      image.src = url;
-      image.alt = 'Page ' + pageNumber;
-      image.hidden = false;
+      if (isWord) {
+        wordText.textContent = content;
+        wordText.hidden = false;
+        image.hidden = true;
+      } else {
+        if (url) URL.revokeObjectURL(url);
+        url = URL.createObjectURL(content);
+        image.src = url;
+        image.alt = 'Page ' + pageNumber;
+        image.hidden = false;
+        wordText.hidden = true;
+      }
       page = pageNumber;
-      label.textContent = 'Page ' + page + ' of ' + doc.total_pages;
+      label.textContent = `${isWord ? 'Section' : 'Page'} ${page} of ${doc.total_pages}`;
     } catch {
-      if (!controller.signal.aborted) label.textContent = 'Couldn’t load page ' + pageNumber + '.';
+      if (!controller.signal.aborted) label.textContent = `Couldn’t load ${unit} ${pageNumber}.`;
     } finally {
       if (!controller.signal.aborted) {
         previous.disabled = page <= 1;
@@ -2779,7 +2794,7 @@ function showDirectCitation(citation) {
   const excerptEl = document.getElementById('drawer-excerpt');
 
   if (sourceEl) sourceEl.textContent = citation.source || 'Medical Document';
-  if (pageEl) pageEl.textContent = `Original PDF Page ${citation.page || 1}`;
+  if (pageEl) pageEl.textContent = `${/\.docx$/i.test(citation.source || '') ? 'Document section' : 'PDF page'} ${citation.page || 1}`;
   if (excerptEl) excerptEl.textContent = `"${citation.excerpt || citation.text || 'Excerpt not available'}"`;
 
   closeMobileSidebar();

@@ -1,7 +1,7 @@
 import re
 from typing import List
 
-from api.pdf_preview import render_pdf_page
+from api.pdf_preview import render_document_page
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from config import settings
@@ -28,24 +28,25 @@ router = APIRouter(prefix="/documents", tags=["Documents"])
     "/upload",
     response_model=DocumentUploadBatchResponse,
     status_code=status.HTTP_200_OK,
-    summary="Upload and process one or more PDF documents"
+    summary="Upload and process PDF or Word documents"
 )
 async def upload_documents(
-    files: List[UploadFile] = File(..., description="One or more PDF files to ingest"),
+    files: List[UploadFile] = File(..., description="PDF or .docx files to ingest"),
     current_user: UserProfile = Depends(require_admin),
     doc_service: DocumentService = Depends(get_document_service),
     db=Depends(get_db),
 ):
     """
-    Ingest PDF documents into the PerfusionGPT knowledge base.
-    Requires verified user authentication.
-    Validates file extensions, size incrementally, structure, extracts text with PyMuPDF,
+    Ingest PDF and .docx documents into the PerfusionGPT knowledge base.
+    Requires administrator authentication.
+    Validates file extensions and size incrementally, extracts PDF text with PyMuPDF
+    or Word text from its OOXML archive,
     performs structure-aware chunking, generates embeddings, and indexes in FAISS and BM25.
     """
     if not files:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No files uploaded. Please provide at least one PDF file."
+            detail="No files uploaded. Please provide a PDF or .docx file."
         )
 
     max_bytes = min(read_options().get("max_pdf_mb", settings.MAX_UPLOAD_SIZE_MB), settings.MAX_UPLOAD_SIZE_MB) * 1024 * 1024
@@ -54,7 +55,7 @@ async def upload_documents(
     batch_bytes = 0
     prepared_files = []
     for f in files:
-        filename = f.filename or "unknown.pdf"
+        filename = f.filename or "unknown"
         # Validate upload size incrementally in chunks before buffering entire payload in RAM
         total_read = 0
         chunks = []
@@ -112,7 +113,7 @@ def list_documents(
     Requires verified user authentication.
     """
     documents = [
-        LibraryDocument(**doc.model_dump(), preview_available=library_pdf_path(doc_service, doc.document_id) is not None)
+        LibraryDocument(**doc.model_dump(), preview_available=library_document_path(doc_service, doc) is not None)
         for doc in doc_service.metadata_store.list_documents()
         if doc.status == "indexed"
     ]
@@ -120,14 +121,14 @@ def list_documents(
     return LibraryResponse(documents=documents, total_documents=len(documents))
 
 
-def library_pdf_path(service, document_id):
-    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", document_id):
+def library_document_path(service, document):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", document.document_id):
         return None
-    path = service.documents_dir / (document_id + ".pdf")
+    path = service.document_path(document)
     return path if path.is_file() else None
 
 
-@router.get("/{document_id}/preview", summary="Read a page from a published PDF")
+@router.get("/{document_id}/preview", summary="Read a page or section from a published document")
 def preview_document(
     document_id: str,
     page: int = 1,
@@ -135,23 +136,25 @@ def preview_document(
     doc_service: DocumentService = Depends(get_document_service),
 ):
     document = doc_service.metadata_store.get_document(document_id)
-    path = library_pdf_path(doc_service, document_id)
+    path = library_document_path(doc_service, document) if document else None
     if not document or document.status != "indexed" or not path:
-        raise HTTPException(404, "This PDF is unavailable.")
-    return render_pdf_page(path, page)
+        raise HTTPException(404, "This document is unavailable.")
+    return render_document_page(path, page)
 
 
-@router.get("/{document_id}/download", summary="Download a published PDF")
+@router.get("/{document_id}/download", summary="Download a published document")
 def download_document(
     document_id: str,
     current_user: UserProfile = Depends(get_current_user),
     doc_service: DocumentService = Depends(get_document_service),
 ):
     document = doc_service.metadata_store.get_document(document_id)
-    path = library_pdf_path(doc_service, document_id)
+    path = library_document_path(doc_service, document) if document else None
     if not document or document.status != "indexed" or not path:
-        raise HTTPException(404, "This PDF is unavailable.")
-    return FileResponse(path, media_type="application/pdf", filename=document.filename,
+        raise HTTPException(404, "This document is unavailable.")
+    media_type = ("application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  if path.suffix.lower() == ".docx" else "application/pdf")
+    return FileResponse(path, media_type=media_type, filename=document.filename,
                         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 

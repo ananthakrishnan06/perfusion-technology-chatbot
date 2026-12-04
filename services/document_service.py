@@ -16,6 +16,7 @@ from schemas.document import (
     DocumentUploadResult,
 )
 from ingestion.pdf_loader import PDFLoader, PDFProcessingError
+from ingestion.docx_loader import DocxLoader
 from ingestion.chunker import StructureAwareChunker
 from storage.metadata_store import MetadataStore
 from retrieval.embeddings import EmbeddingManager
@@ -64,16 +65,24 @@ class DocumentService:
         all_chunks = self.metadata_store.get_all_chunks()
         self.keyword_search.index_chunks(all_chunks)
 
+    @staticmethod
+    def file_extension(filename: str) -> str:
+        return ".docx" if filename.lower().endswith(".docx") else ".pdf"
+
+    def document_path(self, document: DocumentMetadata) -> Path:
+        return self.documents_dir / f"{document.document_id}{self.file_extension(document.filename)}"
+
     @serialized_mutation
     def process_pdf_file(self, file_bytes: bytes, original_filename: str,
                          categories: Optional[dict] = None) -> DocumentUploadResult:
         """
-        Process a single PDF file: validate, extract, chunk, embed, index, and store.
+        Process one PDF or DOCX file: validate, extract, chunk, embed, and store.
         """
         started_at = perf_counter()
         # 1. Extract and validate
         try:
-            extracted_pages, summary = PDFLoader.load_and_extract(file_bytes, original_filename)
+            loader = DocxLoader if original_filename.lower().endswith(".docx") else PDFLoader
+            extracted_pages, summary = loader.load_and_extract(file_bytes, original_filename)
         except PDFProcessingError as pe:
             return DocumentUploadResult(
                 document_id="unassigned",
@@ -110,7 +119,7 @@ class DocumentService:
 
         # 3. Generate unique document ID and save raw file safely using internal ID
         document_id = str(uuid.uuid4())
-        safe_file_path = self.documents_dir / f"{document_id}.pdf"
+        safe_file_path = self.documents_dir / f"{document_id}{self.file_extension(original_filename)}"
         try:
             with open(safe_file_path, "wb") as f:
                 f.write(file_bytes)
@@ -175,11 +184,11 @@ class DocumentService:
             **(categories or {})
         )
         self.metadata_store.add_document(doc_metadata, chunks)
-        logger.info("PDF metadata saved: %s passages, %.1fs elapsed", len(chunks), perf_counter() - started_at)
+        logger.info("Document metadata saved: %s passages, %.1fs elapsed", len(chunks), perf_counter() - started_at)
 
         # 7. Add only the new passages to the disk-backed keyword index.
         self.keyword_search.add_chunks(chunks)
-        logger.info("PDF ready for search: %s passages, %.1fs elapsed", len(chunks), perf_counter() - started_at)
+        logger.info("Document ready for search: %s passages, %.1fs elapsed", len(chunks), perf_counter() - started_at)
 
         return DocumentUploadResult(
             document_id=document_id,
@@ -191,7 +200,7 @@ class DocumentService:
         )
 
     def process_batch(self, files: List[Tuple[bytes, str]]) -> DocumentUploadBatchResponse:
-        """Process multiple uploaded PDF files."""
+        """Process multiple uploaded PDF or Word files."""
         results: List[DocumentUploadResult] = []
         for file_bytes, filename in files:
             res = self.process_pdf_file(file_bytes, filename)
@@ -253,7 +262,7 @@ class DocumentService:
         self.metadata_store.delete_document(document_id)
 
         # Remove disk file
-        file_path = self.documents_dir / f"{document_id}.pdf"
+        file_path = self.document_path(doc)
         if file_path.exists():
             try:
                 file_path.unlink()

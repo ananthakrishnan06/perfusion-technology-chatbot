@@ -3,6 +3,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 from fastapi.responses import Response
+from ingestion.docx_loader import DocxLoader
+from ingestion.pdf_loader import PDFProcessingError
 
 
 def render_pdf_page(path: Path, page: int) -> Response:
@@ -17,3 +19,16 @@ def render_pdf_page(path: Path, page: int) -> Response:
     except (RuntimeError, ValueError):
         raise HTTPException(422, "The PDF page could not be rendered.")
     return Response(image, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+def render_document_page(path: Path, page: int) -> Response:
+    if path.suffix.lower() == ".pdf":
+        return render_pdf_page(path, page)
+    try:
+        sections, _ = DocxLoader.load_and_extract(path.read_bytes(), path.name)
+    except PDFProcessingError:
+        raise HTTPException(422, "The Word document could not be read.")
+    if not 1 <= page <= len(sections):
+        raise HTTPException(404, "Section not found.")
+    return Response(sections[page - 1].cleaned_text, media_type="text/plain; charset=utf-8",
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})

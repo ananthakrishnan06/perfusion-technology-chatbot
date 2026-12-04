@@ -16,7 +16,7 @@ def archive_document(db, service, doc_id):
         db.add(row)
     row.metadata_json = doc.model_dump()
     row.chunks = [chunk.model_dump() for chunk in service.metadata_store.get_all_chunks([doc_id])]
-    path = service.documents_dir / (doc_id + ".pdf")
+    path = service.document_path(doc)
     if row.pdf is None and path.is_file():
         row.pdf = path.read_bytes()
 
@@ -39,13 +39,14 @@ def restore_library(service):
     with factory() as db:
         for row in db.query(KnowledgeDocument).options(defer(KnowledgeDocument.pdf), defer(KnowledgeDocument.chunks)).yield_per(10):
             existing = service.metadata_store.get_document(row.id)
-            path = service.documents_dir / (row.id + ".pdf")
             if row.deleted:
                 if existing:
                     service.delete_document(row.id)
-                path.unlink(missing_ok=True)
+                for extension in (".pdf", ".docx"):
+                    (service.documents_dir / (row.id + extension)).unlink(missing_ok=True)
                 continue
             doc = DocumentMetadata.model_validate(row.metadata_json)
+            path = service.document_path(doc)
             replace_file = bool(existing and existing.file_hash != doc.file_hash)
             if existing and existing.file_hash == doc.file_hash:
                 categories = {key: getattr(doc, key) for key in ("course", "semester", "subject", "module", "topic")}
