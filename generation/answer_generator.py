@@ -51,9 +51,16 @@ def clean_generated_answer(text: str) -> str:
     cleaned = re.sub(r'[ \t]+,', ',', cleaned)
     cleaned = re.sub(r'[ \t]{2,}', ' ', cleaned)
 
-    # 3. Clean trailing meta lines
+    # 3. Clean trailing meta lines (do not strip genuine clinical sentences like "Target ACT is >480 s.")
     lines = cleaned.splitlines()
-    while lines and re.search(r'(?i)^\s*[\*_#\(\[]*(?:word\s*count|references?|sources?|target)[\*_#\(\]]*\s*:?.*$', lines[-1].strip()):
+    trailing_meta_pattern = re.compile(
+        r'(?i)^\s*(?:'
+        r'[\*_#\(\[]*word\s*count[\*_#\(\]]*\s*:?.*'
+        r'|[\(\[]\s*(?:references?|sources?|target)\b.*'
+        r'|[\*_#]*(?:references?|sources?|target)[\*_#]*\s*(?::.*)?'
+        r')$'
+    )
+    while lines and trailing_meta_pattern.match(lines[-1].strip()):
         lines.pop()
     cleaned = '\n'.join(lines).strip()
     cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
@@ -167,13 +174,11 @@ class AnswerGenerator:
         'explain that in simpler terms', 'what about the second point'), rewrite it into
         a standalone search query so that hybrid retrieval finds the appropriate textbook passages.
         """
-        if not conversation_history:
-            return question
-
-        # Clean any appended client-side instructions for search query detection
         clean_q = re.sub(r"\[Instruction:.*?\]", "", question, flags=re.DOTALL).strip()
-        if not clean_q:
-            clean_q = question
+        clean_q = clean_q.split("\n\n[Instruction:")[0].strip() or question
+
+        if not conversation_history:
+            return clean_q
 
         q_words = clean_q.split()
 
@@ -240,7 +245,8 @@ class AnswerGenerator:
         question: str,
         retrieved_chunks: List[RetrievedChunk],
         conversation_history: Optional[List[ChatMessage]] = None,
-        exam_config: Optional[ExamConfig] = None
+        exam_config: Optional[ExamConfig] = None,
+        memory_context: str = ""
     ) -> ChatResponse:
         """
         Generate evidence-grounded answer using retrieved chunks, calibrated to exam marks.
@@ -265,7 +271,8 @@ class AnswerGenerator:
             question=question,
             retrieved_chunks=retrieved_chunks,
             conversation_history=conversation_history,
-            exam_config=exam_config
+            exam_config=exam_config,
+            memory_context=memory_context
         )
 
         max_tokens = exam_config.recommended_max_tokens if exam_config else None
@@ -307,7 +314,8 @@ class AnswerGenerator:
         question: str,
         retrieved_chunks: List[RetrievedChunk],
         conversation_history: Optional[List[ChatMessage]] = None,
-        exam_config: Optional[ExamConfig] = None
+        exam_config: Optional[ExamConfig] = None,
+        memory_context: str = ""
     ):
         """
         Stream tokens directly using the primary provider (Gemini),
@@ -321,7 +329,8 @@ class AnswerGenerator:
             question=question,
             retrieved_chunks=retrieved_chunks,
             conversation_history=conversation_history,
-            exam_config=exam_config
+            exam_config=exam_config,
+            memory_context=memory_context
         )
 
         max_tokens = exam_config.recommended_max_tokens if exam_config else None

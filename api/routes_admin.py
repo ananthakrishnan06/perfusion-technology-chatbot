@@ -7,7 +7,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
@@ -84,7 +84,7 @@ async def dashboard_page(request: Request):
             raise
         profile = None
     if not profile or profile.role != "admin":
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(settings.FRONTEND_URL or "/app/", status_code=303)
     page = Path(__file__).resolve().parent / "admin.html"
     return HTMLResponse(page.read_text(encoding="utf-8"), headers={"Cache-Control": "no-store"})
 
@@ -92,6 +92,13 @@ async def dashboard_page(request: Request):
 class PasswordChange(BaseModel):
     current: str = Field(min_length=1, max_length=1024)
     replacement: str = Field(min_length=12, max_length=1024)
+
+    @field_validator("replacement")
+    @classmethod
+    def validate_trimmed_length(cls, v: str) -> str:
+        if len(v.strip()) < 12:
+            raise ValueError("Choose a password with at least 12 non-space characters.")
+        return v
 
 
 @router.post("/password")
@@ -101,10 +108,13 @@ def change_password(body: PasswordChange, admin=Depends(require_admin), db: Sess
         raise HTTPException(400, "Current password is incorrect.")
     if verify_password(body.replacement, user.password_hash):
         raise HTTPException(400, "Choose a different password.")
-    if not body.replacement.strip():
-        raise HTTPException(400, "Choose a password with at least one non-space character.")
+    if len(body.replacement.strip()) < 12:
+        raise HTTPException(400, "Choose a password with at least 12 non-space characters.")
     user.password_hash = hash_password(body.replacement)
     control = db.get(AccountControl, user.id)
+    if not control:
+        control = AccountControl(user_id=user.id, status="active")
+        db.add(control)
     control.rotate_password = False
     control.revoked_before = utcnow()
     audit(db, admin.sub, "admin_password_changed")
@@ -259,7 +269,10 @@ class SystemSettings(BaseModel):
 
 @router.get("/settings")
 def get_settings(admin=Depends(require_admin), db: Session = Depends(admin_db)):
-    return SystemSettings(**({"max_pdf_mb": settings.MAX_UPLOAD_SIZE_MB, "session_minutes": 10080, "primary_llm": settings.PRIMARY_LLM_PROVIDER} | options(db)))
+    default_llm = settings.PRIMARY_LLM_PROVIDER.strip().lower()
+    if default_llm not in ("groq", "gemini"):
+        default_llm = "groq"
+    return SystemSettings(**({"max_pdf_mb": settings.MAX_UPLOAD_SIZE_MB, "session_minutes": 10080, "primary_llm": default_llm} | options(db)))
 
 
 @router.put("/settings")

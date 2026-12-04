@@ -1,3 +1,4 @@
+import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from schemas.chat import MCQRequest, MCQResponse
 from services.chat_service import ChatService
@@ -6,6 +7,8 @@ from generation.gemini_client import GeminiConfigurationError, GeminiAPIError
 from api.dependencies import get_chat_service
 
 from api.usage_limits import check_ai_quota
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(dependencies=[Depends(check_ai_quota)], prefix="/study", tags=["Study & MCQs"])
 
@@ -31,20 +34,21 @@ def generate_study_mcq(
             return response
         return response
     except (GroqConfigurationError, GeminiConfigurationError) as ge:
-        detail_msg = f"Groq API service is not configured: {str(ge)}" if isinstance(ge, GroqConfigurationError) else f"Gemini API service is not configured: {str(ge)}"
+        logger.error(f"LLM configuration error in generate_study_mcq: {ge}")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=detail_msg
+            detail="AI study question service is not properly configured. Please contact the administrator."
         )
     except (GroqAPIError, GeminiAPIError) as ae:
-        detail_msg = f"Groq question generation failed: {str(ae)}" if isinstance(ae, GroqAPIError) else f"Gemini question generation failed: {str(ae)}"
+        logger.error(f"LLM generation error in generate_study_mcq: {ae}")
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=detail_msg
+            detail="AI study question generation encountered an upstream provider error. Please try again."
         )
     except Exception as e:
+        logger.error(f"Unhandled error in generate_study_mcq: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred while generating study questions: {str(e)}"
+            detail="An unexpected error occurred while generating study questions. Please try again."
         )
 

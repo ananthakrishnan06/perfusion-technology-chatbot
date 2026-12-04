@@ -86,7 +86,8 @@ def build_chat_messages(
     retrieved_chunks: List[RetrievedChunk],
     conversation_history: List[ChatMessage] = None,
     max_history_turns: int = 4,
-    exam_config: Optional[ExamConfig] = None
+    exam_config: Optional[ExamConfig] = None,
+    memory_context: str = ""
 ) -> List[dict]:
     """
     Construct the message array for Groq chat completion, maintaining strict separation
@@ -95,6 +96,9 @@ def build_chat_messages(
     messages = [
         {"role": "system", "content": PERFUSION_SYSTEM_PROMPT}
     ]
+
+    if memory_context and memory_context.strip():
+        messages.append({"role": "assistant", "content": f"[Stored Clinical Memory]: {memory_context.strip()}"})
 
     # Include limited recent conversation history (if provided)
     if conversation_history:

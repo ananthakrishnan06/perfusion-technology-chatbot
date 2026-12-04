@@ -158,11 +158,23 @@ class DocumentService:
         )
         chunks = self.fit_embedding_chunks(chunks)
 
-        if not chunks and summary["ocr_needed"] and settings.PDF_OCR_LANG:
+        if not chunks:
             safe_file_path.unlink(missing_ok=True)
-            return DocumentUploadResult(document_id=document_id, original_filename=original_filename,
-                                        processing_status="failed", page_count=summary["total_pages"], chunk_count=0,
-                                        error_details="No text could be extracted. Check the OCR configuration.")
+            if summary["ocr_needed"] and settings.PDF_OCR_LANG:
+                error_detail = "No text could be extracted. Check the OCR configuration."
+            elif original_filename.lower().endswith(".docx"):
+                error_detail = "The document has no readable text. Check the file and try again."
+            else:
+                error_detail = summary.get("ocr_warning") or "The PDF has no extractable text. Enable OCR and reprocess."
+            return DocumentUploadResult(
+                document_id=document_id,
+                original_filename=original_filename,
+                processing_status="failed",
+                page_count=summary["total_pages"],
+                chunk_count=0,
+                ocr_warning=summary["ocr_warning"],
+                error_details=error_detail,
+            )
 
         # 5. Embed and Index in FAISS (if chunks exist)
         if chunks:

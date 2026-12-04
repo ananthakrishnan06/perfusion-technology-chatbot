@@ -1,8 +1,18 @@
 import uuid
 from datetime import datetime, timezone
+from typing import Optional
 from sqlalchemy import Boolean, Column, Integer, DateTime, ForeignKey, JSON, String, Text
 from sqlalchemy.orm import relationship
 from storage.db import Base
+
+
+def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.isoformat() + "Z"
+    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
 
 class User(Base):
     """Represents an authenticated Google user profile."""
@@ -29,8 +39,8 @@ class User(Base):
             "family_name": self.family_name,
             "picture": self.picture,
             "role": self.role,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-            "last_login_at": self.last_login_at.isoformat() if self.last_login_at else None
+            "created_at": _iso_utc(self.created_at),
+            "last_login_at": _iso_utc(self.last_login_at)
         }
 
 
@@ -63,8 +73,8 @@ class Conversation(Base):
             "id": self.id,
             "user_id": self.user_id,
             "title": self.title,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "created_at": _iso_utc(self.created_at),
+            "updated_at": _iso_utc(self.updated_at),
             "message_count": len(self.messages) if self.messages else 0
         }
         if include_messages and self.messages:
@@ -100,7 +110,7 @@ class Message(Base):
             "content": self.content,
             "citations": self.citations or [],
             "grounded": self.grounded,
-            "created_at": self.created_at.isoformat() if self.created_at else None
+            "created_at": _iso_utc(self.created_at)
         }
 
 
@@ -138,8 +148,8 @@ class Memory(Base):
             "category": self.category,
             "key": self.key,
             "content": self.content,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-            "updated_at": self.updated_at.isoformat() if self.updated_at else None
+            "created_at": _iso_utc(self.created_at),
+            "updated_at": _iso_utc(self.updated_at)
         }
 
 

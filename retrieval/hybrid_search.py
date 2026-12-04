@@ -44,7 +44,8 @@ class HybridRetriever:
         document_ids: Optional[List[str]] = None,
         top_k: int = settings.TOP_K_FINAL,
         top_k_semantic: int = settings.TOP_K_SEMANTIC,
-        top_k_bm25: int = settings.TOP_K_BM25
+        top_k_bm25: int = settings.TOP_K_BM25,
+        min_semantic_score: Optional[float] = None
     ) -> List[RetrievedChunk]:
         """
         Perform hybrid retrieval combining FAISS and BM25 via Reciprocal Rank Fusion (RRF).
@@ -107,7 +108,8 @@ class HybridRetriever:
             return []
 
         # Rank fusion orders candidates but cannot establish evidence relevance.
-        relevant_ids = {cid for cid, score in semantic_results if score >= settings.MIN_SEMANTIC_SCORE}
+        score_threshold = settings.MIN_SEMANTIC_SCORE if min_semantic_score is None else min_semantic_score
+        relevant_ids = {cid for cid, score in semantic_results if score >= score_threshold}
         if not relevant_ids:
             return []
         semantic_results = [(cid, score) for cid, score in semantic_results if cid in relevant_ids]

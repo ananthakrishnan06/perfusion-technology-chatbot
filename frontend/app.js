@@ -103,7 +103,7 @@ function setAuthenticatedUser(newUser) {
     return;
   }
 
-  // Restore user-scoped conversation ID
+  // Restore user-scoped conversation ID and active thread UI
   const userKey = `perfusion_current_conv_id_${newUser.sub}`;
   state.currentConversationId = localStorage.getItem(userKey) || null;
 
@@ -111,6 +111,9 @@ function setAuthenticatedUser(newUser) {
   bypassLoginToGuest();
   loadDocuments();
   loadConversationsList();
+  if (state.currentConversationId) {
+    loadConversationSession(state.currentConversationId, false, false);
+  }
 }
 
 function clearAuthenticatedUser() {
@@ -216,11 +219,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (document.visibilityState === 'visible' && state.user && state.activeView === 'library') loadDocuments();
   });
 
-  // Restore active conversation session if saved
-  if (state.currentConversationId) {
-    loadConversationSession(state.currentConversationId, false, false);
-  }
-
   // Initialize PWA Service Worker & Install Prompt Flow
   registerServiceWorker();
   initPwaInstallFlow();
@@ -305,23 +303,14 @@ function hideBackendLoading(connectedMsg = "Backend connected and ready!") {
   }, 1600);
 }
 
-async function refreshBackendData() {
-  // Refresh auth config
+async function refreshBackendData(forceConfigRefresh = false) {
+  // Refresh auth config if not already loaded or after waking from cold start
   try {
-    if (typeof fetchAuthConfig === 'function') {
-      await fetchAuthConfig();
+    if (typeof fetchAuthConfig === 'function' && (forceConfigRefresh || !authConfigLoaded)) {
+      await fetchAuthConfig(forceConfigRefresh);
     }
   } catch (e) {
     console.debug('Failed to refresh auth config', e);
-  }
-
-  // Refresh conversations if user active
-  try {
-    if (typeof loadConversationsList === 'function') {
-      loadConversationsList();
-    }
-  } catch (e) {
-    console.debug('Failed to refresh conversations', e);
   }
 }
 
@@ -343,12 +332,13 @@ async function checkHealth() {
     clearTimeout(slowTimer);
 
     if (res.ok) {
+      const wasLoading = isBackendLoading;
       if (backendHealthPollingTimer) {
         clearInterval(backendHealthPollingTimer);
         backendHealthPollingTimer = null;
       }
       hideBackendLoading();
-      refreshBackendData();
+      refreshBackendData(wasLoading);
       return true;
     } else {
       throw new Error(`Health check returned status ${res.status}`);
@@ -366,7 +356,8 @@ async function checkHealth() {
             clearInterval(backendHealthPollingTimer);
             backendHealthPollingTimer = null;
             hideBackendLoading();
-            refreshBackendData();
+            refreshBackendData(true);
+            if (state.user) loadConversationsList();
           }
         } catch (e) {
           // Still waiting for backend spin-up
@@ -538,9 +529,17 @@ function setDepth(depth) {
 // 4. MAIN QUERY EXECUTION (PERFUSION AI)
 // ==========================================
 function setQueryAndExecute(text, docId = null, docName = null) {
-  if (docId) {
-    state.activeDocId = docId;
-    state.activeDocName = docName;
+  state.activeDocId = docId || null;
+  state.activeDocName = docName || null;
+  const sub = document.getElementById('chat-session-subtitle');
+  if (sub && !state.currentConversationId) {
+    if (state.activeDocName) {
+      sub.textContent = `Scoped to: ${state.activeDocName}`;
+      sub.className = 'text-[11px] text-amber-900 font-mono-code mt-0.5 truncate max-w-md font-semibold';
+    } else {
+      sub.textContent = 'Evidence Grounded • 799-Page Textbook Active';
+      sub.className = 'text-[11px] text-neutral-500 font-mono-code mt-0.5 truncate max-w-md';
+    }
   }
   switchView('chat');
   setTimeout(() => {
@@ -772,7 +771,7 @@ function startVoiceInput() {
         let interimTranscript = '';
         let finalTranscript = '';
 
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
+        for (let i = 0; i < event.results.length; ++i) {
           const item = event.results[i];
           if (item.isFinal) {
             finalTranscript += item[0].transcript;
@@ -782,7 +781,8 @@ function startVoiceInput() {
         }
 
         if (chatInput) {
-          chatInput.value = (initialText + finalTranscript + (interimTranscript ? ' ' + interimTranscript : '')).trimStart();
+          const spoken = [finalTranscript.trim(), interimTranscript.trim()].filter(Boolean).join(' ');
+          chatInput.value = (initialText + spoken).trimStart();
           chatInput.style.height = 'auto';
           chatInput.style.height = Math.min(chatInput.scrollHeight, 220) + 'px';
         }
@@ -814,13 +814,15 @@ function startVoiceInput() {
     navigator.mediaDevices.getUserMedia({ audio: true })
       .then(stream => {
         audioChunks = [];
-        mediaRecorder = new MediaRecorder(stream);
-        mediaRecorder.ondataavailable = (e) => {
+        const recorder = new MediaRecorder(stream);
+        mediaRecorder = recorder;
+        recorder.ondataavailable = (e) => {
           if (e.data.size > 0) audioChunks.push(e.data);
         };
-        mediaRecorder.onstop = async () => {
+        recorder.onstop = async () => {
+          if (mediaRecorder === recorder) mediaRecorder = null;
           stream.getTracks().forEach(track => track.stop());
-          const audioBlob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+          const audioBlob = new Blob(audioChunks, { type: recorder.mimeType || 'audio/webm' });
           if (audioBlob.size < 100) return;
 
           setVoiceRecordingUI(false);
@@ -1136,8 +1138,8 @@ async function sendChatMessage() {
       console.warn('Streaming encountered issue, falling back to /ask:', streamErr);
     }
 
-    if (streamRes && streamRes.status >= 400 && streamRes.status < 500 &&
-        (streamRes.status !== 404 || payload.conversation_id) && streamRes.status !== 405) {
+    if (streamRes && streamRes.status >= 400 &&
+        !(streamRes.status === 404 && !payload.conversation_id) && streamRes.status !== 405) {
       if (streamRes.status === 404 && payload.conversation_id) {
         state.currentConversationId = null;
         state.chatHistory = [];
@@ -1486,6 +1488,7 @@ async function generateMCQs() {
             <span>Correct Answer: Option ${escapeHtml(q.correct_answer)}</span>
           </div>
           <p class="text-neutral-700 leading-relaxed bg-[#FBF9F5] p-3 rounded-lg border border-subtleborder">${escapeHtml(q.explanation)}</p>
+          ${(q.citations && q.citations.length) ? renderCitationsHtml(q.citations) : ''}
         </div>
       `;
 
@@ -1813,23 +1816,37 @@ async function initAuth() {
   });
 }
 
-async function fetchAuthConfig() {
-  try {
-    const res = await apiFetch('/api/v1/auth/config');
-    if (res.ok) {
-      state.authConfig = await res.json();
-      const maintenance = document.getElementById('maintenance-banner');
-      if (maintenance) maintenance.hidden = !state.authConfig.maintenance;
-      for (const link of document.querySelectorAll("[onclick*=register]")) {
-        link.hidden = state.authConfig.registrations === false;
+let authConfigLoaded = false;
+let authConfigPromise = null;
+let gsiPollTimer = null;
+let gsiInitialized = false;
+
+async function fetchAuthConfig(force = false) {
+  if (!force && authConfigLoaded) return state.authConfig;
+  if (authConfigPromise && !force) return authConfigPromise;
+  authConfigPromise = (async () => {
+    try {
+      const res = await apiFetch('/api/v1/auth/config');
+      if (res.ok) {
+        state.authConfig = await res.json();
+        authConfigLoaded = true;
+        const maintenance = document.getElementById('maintenance-banner');
+        if (maintenance) maintenance.hidden = !state.authConfig.maintenance;
+        for (const link of document.querySelectorAll("[onclick*=register]")) {
+          link.hidden = state.authConfig.registrations === false;
+        }
+        updateAuthModalConfigUI(false);
+        initializeGoogleGSI();
+        initSupabaseClient();
       }
-      updateAuthModalConfigUI(false);
-      initializeGoogleGSI();
-      initSupabaseClient();
+    } catch (err) {
+      console.debug('Failed to fetch auth configuration', err);
+    } finally {
+      authConfigPromise = null;
     }
-  } catch (err) {
-    console.debug('Failed to fetch auth configuration', err);
-  }
+    return state.authConfig;
+  })();
+  return authConfigPromise;
 }
 
 function initializeGoogleGSI() {
@@ -1837,11 +1854,20 @@ function initializeGoogleGSI() {
     console.log('Institutional authentication not configured. Guest clinician access active.');
     return;
   }
+  if (gsiInitialized) return;
+  if (gsiPollTimer) clearInterval(gsiPollTimer);
 
   // Poll for Google Identity Services script availability
-  const checkGsi = setInterval(() => {
+  gsiPollTimer = setInterval(() => {
+    if (gsiInitialized) {
+      clearInterval(gsiPollTimer);
+      gsiPollTimer = null;
+      return;
+    }
     if (window.google && google.accounts && google.accounts.id) {
-      clearInterval(checkGsi);
+      clearInterval(gsiPollTimer);
+      gsiPollTimer = null;
+      gsiInitialized = true;
       try {
         google.accounts.id.initialize({
           client_id: state.authConfig.google_client_id,
@@ -1865,13 +1891,19 @@ function initializeGoogleGSI() {
         }
         console.log('Google Identity Services initialized successfully.');
       } catch (e) {
+        gsiInitialized = false;
         console.warn('Google GSI initialization error:', e);
       }
     }
   }, 300);
 
   // Stop polling after 10 seconds
-  setTimeout(() => clearInterval(checkGsi), 10000);
+  setTimeout(() => {
+    if (gsiPollTimer) {
+      clearInterval(gsiPollTimer);
+      gsiPollTimer = null;
+    }
+  }, 10000);
 }
 
 function initSupabaseClient() {
@@ -1911,9 +1943,7 @@ function initSupabaseClient() {
           await syncSupabaseSession(session.access_token);
         } else if (event === 'SIGNED_OUT') {
           if (state.user) {
-            state.user = null;
-            localStorage.removeItem('perfusion_user');
-            renderAuthUI();
+            clearAuthenticatedUser();
           }
         }
       });
@@ -2485,19 +2515,20 @@ async function handleSignOut() {
   try {
     const result = await apiFetch('/api/v1/auth/logout', { method: 'POST' });
     if (!result.ok) throw new Error('Sign-out failed. Please try again.');
-    if (window.supabaseClient) {
-      try {
-        await window.supabaseClient.auth.signOut();
-      } catch (e) {
-        console.debug('Supabase client signOut note:', e);
-      }
-    }
   } catch (e) {
     showToastNotification('Sign-out failed. Please try again.', 'error');
     return;
   }
 
   clearAuthenticatedUser();
+
+  if (window.supabaseClient) {
+    try {
+      await window.supabaseClient.auth.signOut();
+    } catch (e) {
+      console.debug('Supabase client signOut note:', e);
+    }
+  }
 
   if (window.google && google.accounts && google.accounts.id) {
     google.accounts.id.disableAutoSelect();
@@ -2542,7 +2573,7 @@ function showConfirmDialog({
       modal.className = 'fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/45 backdrop-blur-[2px] transition-opacity duration-200';
       modal.innerHTML = `
         <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-subtleborder space-y-4 transform transition-all duration-200">
-          <div class="w-11 h-11 rounded-full ${danger ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700'} flex items-center justify-center mx-auto">
+          <div id="confirm-dialog-icon-wrap" class="w-11 h-11 rounded-full ${danger ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700'} flex items-center justify-center mx-auto">
             <i data-lucide="${danger ? 'trash-2' : 'help-circle'}" class="w-5 h-5"></i>
           </div>
           <div class="text-center space-y-1.5">
@@ -2561,10 +2592,15 @@ function showConfirmDialog({
       `;
       document.body.appendChild(modal);
     } else {
+      const iconWrap = document.getElementById('confirm-dialog-icon-wrap');
       const titleEl = document.getElementById('confirm-dialog-title');
       const msgEl = document.getElementById('confirm-dialog-message');
       const btn = document.getElementById('confirm-dialog-btn');
       const btnCancel = document.getElementById('confirm-dialog-cancel');
+      if (iconWrap) {
+        iconWrap.className = `w-11 h-11 rounded-full ${danger ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700'} flex items-center justify-center mx-auto`;
+        iconWrap.innerHTML = `<i data-lucide="${danger ? 'trash-2' : 'help-circle'}" class="w-5 h-5"></i>`;
+      }
       if (titleEl) titleEl.textContent = title;
       if (msgEl) msgEl.textContent = message;
       if (btn) {

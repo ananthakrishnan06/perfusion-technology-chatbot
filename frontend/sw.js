@@ -4,26 +4,27 @@
 // STRICT SECURITY POLICY: API calls, authentication tokens, private chat histories,
 // and user data are NEVER stored in CacheStorage.
 
-const CACHE_NAME = 'perfusion-ai-session-v19';
+const CACHE_NAME = 'perfusion-ai-session-v20';
+const SW_BASE = new URL('./', self.location.href).pathname;
 
 // Static Shell Assets to Pre-cache
 const PRECACHE_ASSETS = [
-  '/',
-  '/index.html',
-  '/style.css?v=20261018_v10',
-  '/config.js?v=3',
-  '/vendor/katex/katex.min.js',
-  '/app.js?v=19',
-  '/manifest.json',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/icons/icon-maskable-192.png',
-  '/icons/icon-maskable-512.png',
-  '/icons/apple-touch-icon.png',
-  '/icons/favicon-32x32.png',
-  '/icons/favicon-16x16.png',
-  '/favicon.png',
-  '/images/bg_perfusion.png'
+  SW_BASE,
+  SW_BASE + 'index.html',
+  SW_BASE + 'style.css?v=20261018_v10',
+  SW_BASE + 'config.js?v=3',
+  SW_BASE + 'vendor/katex/katex.min.js',
+  SW_BASE + 'app.js?v=20',
+  SW_BASE + 'manifest.json',
+  SW_BASE + 'icons/icon-192.png',
+  SW_BASE + 'icons/icon-512.png',
+  SW_BASE + 'icons/icon-maskable-192.png',
+  SW_BASE + 'icons/icon-maskable-512.png',
+  SW_BASE + 'icons/apple-touch-icon.png',
+  SW_BASE + 'icons/favicon-32x32.png',
+  SW_BASE + 'icons/favicon-16x16.png',
+  SW_BASE + 'favicon.png',
+  SW_BASE + 'images/bg_perfusion.png'
 ];
 
 // Helper: Determine if request is an API call or contains sensitive data
@@ -118,8 +119,8 @@ self.addEventListener('fetch', (event) => {
           return networkResponse;
         })
         .catch(async () => {
-          return await caches.match('/index.html', { ignoreSearch: true })
-            || await caches.match('/', { ignoreSearch: true })
+          return await caches.match(SW_BASE + 'index.html', { ignoreSearch: true })
+            || await caches.match(SW_BASE, { ignoreSearch: true })
             || new Response('You are offline. Please reconnect and reload.', {
               status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' }
             });

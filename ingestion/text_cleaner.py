@@ -87,17 +87,17 @@ class TextCleaner:
         cleaned_pages = []
         for p in page_texts:
             lines = p.split("\n")
-            cleaned_lines = []
-            for idx, line in enumerate(lines):
-                stripped = line.strip()
-                # Skip first line if in repeated headers
-                if idx == 0 and stripped in repeated_headers:
-                    continue
-                # Skip last line if in repeated footers
-                if idx == len(lines) - 1 and stripped in repeated_footers:
-                    continue
-                cleaned_lines.append(line)
+            non_empty_indices = [i for i, line in enumerate(lines) if line.strip()]
+            skip_indices = set()
+            if len(non_empty_indices) >= 2:
+                first_idx = non_empty_indices[0]
+                last_idx = non_empty_indices[-1]
+                if lines[first_idx].strip() in repeated_headers:
+                    skip_indices.add(first_idx)
+                if lines[last_idx].strip() in repeated_footers:
+                    skip_indices.add(last_idx)
 
+            cleaned_lines = [line for idx, line in enumerate(lines) if idx not in skip_indices]
             cleaned_text = "\n".join(cleaned_lines)
             cleaned_pages.append(cls.normalize_whitespace(cleaned_text))
 

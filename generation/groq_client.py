@@ -261,23 +261,22 @@ class GroqClientWrapper:
         Stream chat completion tokens in real-time from the Groq API.
         Yields individual token strings as they are generated.
         """
-        models_to_try = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
-        if self.model in models_to_try:
-            models_to_try.remove(self.model)
-            models_to_try.insert(0, self.model)
+        models_to_try = self._get_models_to_try()
 
         for current_model in models_to_try:
             yielded_any = False
             try:
-                stream = self._create(
-                    model=current_model,
-                    messages=messages,
-                    temperature=self.temperature if temperature is None else temperature,
-                    max_tokens=self.max_tokens if max_tokens is None else max_tokens,
-                    reasoning_effort="low",
-                    timeout=min(self.timeout, 12.0),
-                    stream=True
-                )
+                stream_kwargs: Dict[str, Any] = {
+                    "model": current_model,
+                    "messages": messages,
+                    "temperature": self.temperature if temperature is None else temperature,
+                    "max_tokens": self.max_tokens if max_tokens is None else max_tokens,
+                    "timeout": min(self.timeout, 12.0),
+                    "stream": True,
+                }
+                if current_model.startswith(("openai/gpt-oss", "qwen/")):
+                    stream_kwargs["reasoning_effort"] = "low"
+                stream = self._create(**stream_kwargs)
                 finish_reason = None
                 collected_tokens = []
                 for chunk in stream:
@@ -308,15 +307,17 @@ class GroqClientWrapper:
                             )
                         })
                         try:
-                            cont_stream = self._create(
-                                model=current_model,
-                                messages=continuation_messages,
-                                temperature=self.temperature if temperature is None else temperature,
-                                max_tokens=min(2048, self.max_tokens if max_tokens is None else max_tokens),
-                                reasoning_effort="low",
-                                timeout=min(self.timeout, 12.0),
-                                stream=True
-                            )
+                            cont_kwargs: Dict[str, Any] = {
+                                "model": current_model,
+                                "messages": continuation_messages,
+                                "temperature": self.temperature if temperature is None else temperature,
+                                "max_tokens": min(2048, self.max_tokens if max_tokens is None else max_tokens),
+                                "timeout": min(self.timeout, 12.0),
+                                "stream": True,
+                            }
+                            if current_model.startswith(("openai/gpt-oss", "qwen/")):
+                                cont_kwargs["reasoning_effort"] = "low"
+                            cont_stream = self._create(**cont_kwargs)
                             finish_reason = None
                             for cont_chunk in cont_stream:
                                 if cont_chunk.choices:
@@ -335,9 +336,9 @@ class GroqClientWrapper:
             except GroqConfigurationError:
                 raise
             except Exception as e:
-                if yielded_any or getattr(e, "status_code", None) not in (400, 403, 404, 429):
+                if yielded_any:
                     raise GroqAPIError("Groq could not complete the answer stream.") from e
-                logger.warning("Groq stream model %s was rejected. Trying a fallback model.", current_model)
+                logger.warning("Groq stream model %s failed (%s). Trying a fallback model.", current_model, type(e).__name__)
 
         error_msg = f"Groq stream failed to emit tokens across candidate models: {models_to_try}"
         logger.error(error_msg)

@@ -71,6 +71,13 @@ class Settings(BaseSettings):
         description="Primary LLM provider to use: 'gemini' or 'groq'. Falls back automatically to the other provider on failure."
     )
 
+    @field_validator("PRIMARY_LLM_PROVIDER", mode="before")
+    @classmethod
+    def normalize_primary_llm_provider(cls, v: Any) -> str:
+        if isinstance(v, str) and v.strip():
+            return v.strip().lower()
+        return "groq"
+
     # Google Gemini Configuration (Primary LLM)
     GEMINI_API_KEY: str = Field(
         default="",

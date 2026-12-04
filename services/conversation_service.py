@@ -265,9 +265,10 @@ class ConversationService:
         if not session:
             return None
         try:
+            clean_key = key[:95]
             existing = (
                 session.query(Memory)
-                .filter(Memory.user_id == user_id, Memory.key == key)
+                .filter(Memory.user_id == user_id, Memory.key == clean_key)
                 .first()
             )
             if existing:
@@ -283,7 +284,7 @@ class ConversationService:
                 user_id=user_id,
                 conversation_id=conversation_id,
                 category=category,
-                key=key[:95],
+                key=clean_key,
                 content=content
             )
             session.add(mem)

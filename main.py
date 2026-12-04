@@ -34,12 +34,15 @@ async def lifespan(app: FastAPI):
     """
     logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}...")
     settings.ensure_directories()
-    # Initialize PostgreSQL database if configured (with brief retry for cold serverless databases)
+    # Initialize PostgreSQL database if configured (with backoff retries for cold serverless databases)
     db_ready = init_db()
     if not db_ready and is_db_configured():
         import time
-        time.sleep(1.0)
-        db_ready = init_db()
+        for delay in (0.5, 1.0, 2.0):
+            time.sleep(delay)
+            db_ready = init_db()
+            if db_ready:
+                break
     # Trigger singleton container creation and index loading
     container = get_container()
     logger.info(

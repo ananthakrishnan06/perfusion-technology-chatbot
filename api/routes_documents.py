@@ -65,7 +65,8 @@ async def upload_documents(
     batch_bytes = 0
     prepared_files = []
     for f in files:
-        filename = TextCleaner.sanitize_text(f.filename or "unknown") or "unknown"
+        raw_name = re.split(r"[/\\]", f.filename or "")[-1][:200]
+        filename = TextCleaner.sanitize_text(raw_name).strip() or "unknown"
         # Validate upload size incrementally in chunks before buffering entire payload in RAM
         total_read = 0
         chunks = []

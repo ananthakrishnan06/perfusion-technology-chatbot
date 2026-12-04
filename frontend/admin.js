@@ -51,7 +51,7 @@ async function api(path, body, method = body === undefined ? "GET" : "POST") {
     throw new Error("Couldn’t connect. Check your internet connection and try again.");
   }
   if (response.status === 401) {
-    location.replace("/");
+    location.replace("/app/");
     throw new Error("Your session ended.");
   }
   if (!response.ok) {
@@ -231,7 +231,7 @@ function upload(files, tags, progress, status, replacement = "") {
     };
     xhr.onerror = () => reject(new Error("Check your connection and try again."));
     xhr.onload = () => {
-      if (xhr.status===401) { location.replace("/"); return; }
+      if (xhr.status===401) { location.replace("/app/"); return; }
       if (xhr.status>=200 && xhr.status<300) resolve(xhr.response);
       else if (xhr.status === 413) reject(new Error("The files are too large. Try uploading fewer or smaller files."));
       else if (xhr.status === 422) reject(new Error("Choose a valid PDF or .docx file and check the categories."));
@@ -483,11 +483,11 @@ async function show(label,userId) {
 }
 async function checkSession() {
   const me=await data("/auth/me");
-  if(me.role!=="admin"){location.replace("/");return;}
+  if(me.role!=="admin"){location.replace("/app/");return;}
   if(me.password_change_required){
     const [currentLabel,current]=field("Initial password","current","","password");
     const [nextLabel,next]=field("New password (at least 12 characters)","replacement","","password");
-    root.replaceChildren(tag("h1","Change your initial password"),currentLabel,nextLabel,button("Change password",async()=>{await api("/admin/password",{current:current.value,replacement:next.value});location.replace("/");}));
+    root.replaceChildren(tag("h1","Change your initial password"),currentLabel,nextLabel,button("Change password",async()=>{await api("/admin/password",{current:current.value,replacement:next.value});location.replace("/app/");}));
     return;
   }
   sidebar.hidden=matchMedia("(max-width:720px)").matches;
@@ -512,5 +512,5 @@ themeButton.onclick=()=>{
   updateThemeLabel();
 };
 updateThemeLabel();
-document.querySelector("#logout").onclick=async()=>{try{await api("/auth/logout",{});location.replace("/");}catch(error){notify(error.message);}};
+document.querySelector("#logout").onclick=async()=>{try{await api("/auth/logout",{});location.replace("/app/");}catch(error){notify(error.message);}};
 checkSession().catch(error=>{root.replaceChildren(tag("p",error.message),button("Try again",checkSession));});

@@ -473,12 +473,19 @@ def browser_session(request):
     return True
 
 
-def deliver_profile(profile, request, response):
+def deliver_profile(profile, request, response, *, remember_me: bool = True):
     profile = enforce_session(profile, profile.token, request, session_issued_at(profile.token), login=True)
     response.headers["Cache-Control"] = "no-store"
     if browser_session(request):
-        response.set_cookie(SESSION_COOKIE, profile.token, httponly=True, secure=request.url.scheme == "https" or request.url.hostname not in {"localhost", "127.0.0.1", "testserver", "::1"},
-                            samesite="lax", max_age=SESSION_MAX_AGE_SECONDS, path="/api/")
+        cookie_kwargs = {
+            "httponly": True,
+            "secure": request.url.scheme == "https" or request.url.hostname not in {"localhost", "127.0.0.1", "testserver", "::1"},
+            "samesite": "lax",
+            "path": "/api/",
+        }
+        if remember_me:
+            cookie_kwargs["max_age"] = SESSION_MAX_AGE_SECONDS
+        response.set_cookie(SESSION_COOKIE, profile.token, **cookie_kwargs)
         return profile.model_copy(update={"token": None})
     return profile
 
@@ -617,7 +624,10 @@ async def configure_auth(
         logger.warning(f"Could not persist credentials to .env: {e}")
 
     supa_enabled = bool(supa_url and supa_key)
+    controls = read_options()
     return AuthConfigResponse(
+        maintenance=controls.get("maintenance", False),
+        registrations=controls.get("registrations", True),
         supabase_url=supa_url,
         supabase_anon_key=supa_key,
         supabase_enabled=supa_enabled,
@@ -691,19 +701,26 @@ def google_profile(data: dict) -> UserProfile:
 async def google_exchange(payload: GoogleCodeExchange, request: Request, response: Response):
     if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
         raise HTTPException(503, "Google sign-in is unavailable.")
-    async with httpx.AsyncClient(timeout=10) as client:
-        result = await client.post("https://oauth2.googleapis.com/token", data={
-            "client_id": settings.GOOGLE_CLIENT_ID, "client_secret": settings.GOOGLE_CLIENT_SECRET,
-            "redirect_uri": google_redirect_uri(request), "code": payload.code,
-            "code_verifier": payload.verifier, "grant_type": "authorization_code",
-        })
-        if result.status_code != 200 or not result.json().get("access_token"):
-            raise HTTPException(401, "Google sign-in expired or was invalid.")
-        user = await client.get("https://www.googleapis.com/oauth2/v3/userinfo",
-                                headers={"Authorization": "Bearer " + result.json()["access_token"]})
-        if user.status_code != 200:
-            raise HTTPException(401, "Google identity verification failed.")
-    return deliver_profile(google_profile(user.json()), request, response)
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            result = await client.post("https://oauth2.googleapis.com/token", data={
+                "client_id": settings.GOOGLE_CLIENT_ID, "client_secret": settings.GOOGLE_CLIENT_SECRET,
+                "redirect_uri": google_redirect_uri(request), "code": payload.code,
+                "code_verifier": payload.verifier, "grant_type": "authorization_code",
+            })
+            token_data = result.json() if result.status_code == 200 else {}
+            if result.status_code != 200 or not token_data.get("access_token"):
+                raise HTTPException(401, "Google sign-in expired or was invalid.")
+            user = await client.get("https://www.googleapis.com/oauth2/v3/userinfo",
+                                    headers={"Authorization": "Bearer " + token_data["access_token"]})
+            if user.status_code != 200:
+                raise HTTPException(401, "Google identity verification failed.")
+            user_data = user.json()
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "Could not verify Google sign-in. Please try again.")
+    return deliver_profile(google_profile(user_data), request, response)
 
 
 @router.post("/google", response_model=UserProfile)
@@ -878,7 +895,7 @@ async def login_with_email(payload: EmailLoginRequest, request: Request, respons
                 raise HTTPException(401, "Invalid email or password.")
             token = generate_session_token(BOOTSTRAP_ID, email, name=user.name)
             profile = UserProfile(sub=user.id, email=email, name=user.name, role="admin", token=token)
-        return deliver_profile(profile, request, response)
+        return deliver_profile(profile, request, response, remember_me=payload.remember_me)
 
     # 1. Supabase Authentication
     if is_supabase_configured():
@@ -900,7 +917,7 @@ async def login_with_email(payload: EmailLoginRequest, request: Request, respons
         profile = supabase_profile(user_info, access_token)
         _persist_user_to_db(profile)
         logger.info("User authenticated via Supabase (%s)", profile.sub)
-        return deliver_profile(profile, request, response)
+        return deliver_profile(profile, request, response, remember_me=payload.remember_me)
 
     # 2. Local Database Authentication (when Supabase is pending setup)
     from storage.db import is_db_configured, get_session_factory
@@ -968,7 +985,7 @@ async def login_with_email(payload: EmailLoginRequest, request: Request, respons
     )
     _persist_user_to_db(profile)
     logger.info("User signed in (%s)", sub)
-    return deliver_profile(profile, request, response)
+    return deliver_profile(profile, request, response, remember_me=payload.remember_me)
 
 
 def send_registration_code(email: str, code: str):
@@ -1037,7 +1054,7 @@ async def register_account(payload: RegisterRequest, request: Request, response:
         expected = registration_signer.loads(payload.challenge, max_age=600)
     except BadData:
         raise HTTPException(400, "Verification expired. Start registration again.")
-    if not secrets.compare_digest(expected, registration_proof(payload, payload.verification_code or "")):
+    if not secrets.compare_digest(expected, registration_proof(payload, (payload.verification_code or "").strip())):
         raise HTTPException(400, "Incorrect verification code.")
     user_id = "usr_" + uuid.uuid4().hex
     with factory() as db:
