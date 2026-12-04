@@ -118,8 +118,15 @@ function select(values) {
   for (const [value, label] of values) { const option = tag("option", label); option.value = value; node.append(option); }
   return node;
 }
-const documentStatus = {indexed:"Ready to use", failed:"Needs attention", processing:"Getting ready", already_indexed:"Already in the library"};
+const documentStatus = {indexed:"Ready to use", failed:"Upload failed", processing:"Getting ready", already_indexed:"Already in the library"};
 function documentType(filename) { return /\.docx$/i.test(filename || "") ? "DOCX" : "PDF"; }
+function uploadResultMessage(row) {
+  const type = documentType(row.original_filename);
+  if (row.processing_status === "indexed") return `${type} uploaded successfully: ${row.original_filename}. Ready in the chatbot library.`;
+  if (row.processing_status === "already_indexed") return `${type} is already in the library.`;
+  if (row.processing_status === "failed") return `${type} upload failed: ${row.original_filename}. Please check the file and try again.`;
+  return `${type} ${row.original_filename} · ${documentStatus[row.processing_status] ?? "Check the library"}`;
+}
 function documentName(document) {
   const label = tag("div");
   label.append(tag("span", document.filename), tag("small", " · " + documentType(document.filename)));
@@ -222,13 +229,13 @@ function upload(files, tags, progress, status, replacement = "") {
       progress.removeAttribute("value");
       status.textContent = "File received. Preparing it for the library…";
     };
-    xhr.onerror = () => reject(new Error("Upload connection failed."));
+    xhr.onerror = () => reject(new Error("Check your connection and try again."));
     xhr.onload = () => {
       if (xhr.status===401) location.replace("/");
       if (xhr.status>=200 && xhr.status<300) resolve(xhr.response);
       else if (xhr.status === 413) reject(new Error("The files are too large. Try uploading fewer or smaller files."));
       else if (xhr.status === 422) reject(new Error("Choose a valid PDF or .docx file and check the categories."));
-      else reject(new Error("The upload didn’t finish. Please try again."));
+      else reject(new Error("Please try again."));
     };
     xhr.send(form);
   });
@@ -253,10 +260,19 @@ function uploader(doc) {
     progress.hidden=false;progress.value=0;
     try {
       const result=await upload(selected,values(),progress,status,doc?.document_id);
-      notify(result.map(row=>documentType(row.original_filename)+" "+row.original_filename+" · "+(row.processing_status==="indexed" ? "Uploaded and ready in the chatbot library" : documentStatus[row.processing_status] ?? "Check the library")).join(", "));
       if (dialog.open) dialog.close();
-      if (active === "Overview") await show("Study materials");
-      else await refresh();
+      const message=result.map(uploadResultMessage).join(" ");
+      try {
+        if (active === "Overview") await show("Study materials");
+        else await refresh();
+        notify(message);
+      } catch {
+        notify(message+" Refresh the library to see the latest list.");
+      }
+    } catch (error) {
+      const type=selected.length===1 ? documentType(selected[0].name) : "Document";
+      status.textContent=`${type} upload failed. ${error.message}`;
+      notify(status.textContent);
     } finally { progress.hidden=true; }
   }));
   return box;
