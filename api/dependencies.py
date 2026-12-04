@@ -45,6 +45,7 @@ class AppContainer:
             keyword_search=self.keyword_search,
             embedding_manager=self.embedding_manager
         )
+        self.retrieval_service = RetrievalService(hybrid_retriever=self.hybrid_retriever)
         self.conversation_service = ConversationService()
         self.chat_service = ChatService(
             hybrid_retriever=self.hybrid_retriever,

@@ -155,6 +155,12 @@ def test_keyword_index_can_append_remove_and_reopen(tmp_path, sample_test_chunks
     assert all(cid != "chunk_heparin_act" for cid, _ in reopened.search("heparin", top_k=3))
 
 
+def test_production_container_initializes_retrieval_service():
+    from api.dependencies import AppContainer
+    container = AppContainer()
+    assert container.retrieval_service.hybrid_retriever is container.hybrid_retriever
+
+
 def test_hybrid_retrieval_rrf(temp_test_env, sample_test_chunks):
     """Test Reciprocal Rank Fusion hybrid retrieval combining FAISS and BM25."""
     container = temp_test_env["container"]
