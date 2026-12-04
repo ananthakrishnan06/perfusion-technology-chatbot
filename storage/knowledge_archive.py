@@ -36,23 +36,24 @@ def restore_library(service):
     factory = get_session_factory()
     if not factory:
         return
-    changed = False
     with factory() as db:
         for row in db.query(KnowledgeDocument).options(defer(KnowledgeDocument.pdf), defer(KnowledgeDocument.chunks)).yield_per(10):
             existing = service.metadata_store.get_document(row.id)
             path = service.documents_dir / (row.id + ".pdf")
             if row.deleted:
                 if existing:
-                    service.metadata_store.delete_document(row.id)
-                    path.unlink(missing_ok=True)
-                    changed = True
+                    service.delete_document(row.id)
+                path.unlink(missing_ok=True)
                 continue
-            if not existing or existing.model_dump() != row.metadata_json:
-                doc = DocumentMetadata.model_validate(row.metadata_json)
-                service.metadata_store.add_document(doc, [ChunkMetadata.model_validate(c) for c in row.chunks])
-                changed = True
-            if not path.exists() and row.pdf:
+            doc = DocumentMetadata.model_validate(row.metadata_json)
+            replace_file = bool(existing and existing.file_hash != doc.file_hash)
+            if existing and existing.file_hash == doc.file_hash:
+                categories = {key: getattr(doc, key) for key in ("course", "semester", "subject", "module", "topic")}
+                updated = existing.model_copy(update=categories)
+                if updated != existing:
+                    service.metadata_store.add_document(updated, service.metadata_store.get_all_chunks([row.id]))
+            else:
+                service.restore_document(doc, [ChunkMetadata.model_validate(c) for c in row.chunks or []])
+            if (replace_file or not path.exists()) and row.pdf:
                 service.documents_dir.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(row.pdf)
-    if changed:
-        service.rebuild_indices()

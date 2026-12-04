@@ -89,7 +89,9 @@ def test_admin_pdf_archive_and_scoped_retrieval(test_client, sample_perfusion_pd
                             vector_store=Mock(), keyword_search=Mock(),
                             embedding_manager=original.embedding_manager,
                             documents_dir=fresh_dir / "documents")
+    fresh.rebuild_indices = Mock(side_effect=AssertionError("Restoring one PDF must not rebuild the library"))
     restore_library(fresh)
+    fresh.vector_store.add_vectors.assert_called_once()
     assert (fresh.documents_dir / (doc_id + ".pdf")).read_bytes() == sample_perfusion_pdf_bytes
     assert fresh.metadata_store.get_all_chunks([doc_id])
     duplicate = test_client.post("/api/v1/admin/documents/upload", files=upload, data=payload, headers=admin_auth_headers)

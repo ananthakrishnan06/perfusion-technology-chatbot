@@ -1,6 +1,7 @@
 import logging
 import os
 import uuid
+from time import perf_counter
 from functools import wraps
 from threading import RLock
 from pathlib import Path
@@ -64,10 +65,12 @@ class DocumentService:
         self.keyword_search.index_chunks(all_chunks)
 
     @serialized_mutation
-    def process_pdf_file(self, file_bytes: bytes, original_filename: str) -> DocumentUploadResult:
+    def process_pdf_file(self, file_bytes: bytes, original_filename: str,
+                         categories: Optional[dict] = None) -> DocumentUploadResult:
         """
         Process a single PDF file: validate, extract, chunk, embed, index, and store.
         """
+        started_at = perf_counter()
         # 1. Extract and validate
         try:
             extracted_pages, summary = PDFLoader.load_and_extract(file_bytes, original_filename)
@@ -168,12 +171,15 @@ class DocumentService:
             low_text_pages=summary["low_text_pages"],
             ocr_needed=summary["ocr_needed"],
             ocr_warning=summary["ocr_warning"],
-            status="indexed"
+            status="indexed",
+            **(categories or {})
         )
         self.metadata_store.add_document(doc_metadata, chunks)
+        logger.info("PDF metadata saved: %s passages, %.1fs elapsed", len(chunks), perf_counter() - started_at)
 
-        # 7. Update BM25 index with all chunks
-        self._sync_bm25_from_store()
+        # 7. Add only the new passages to the disk-backed keyword index.
+        self.keyword_search.add_chunks(chunks)
+        logger.info("PDF ready for search: %s passages, %.1fs elapsed", len(chunks), perf_counter() - started_at)
 
         return DocumentUploadResult(
             document_id=document_id,
@@ -200,6 +206,21 @@ class DocumentService:
             total_failed=total_failed
         )
 
+    @serialized_mutation
+    def restore_document(self, document: DocumentMetadata, chunks: List[ChunkMetadata]) -> None:
+        """Restore one archived PDF without embedding the entire library."""
+        fitted = self.fit_embedding_chunks(chunks)
+        updated = document.model_copy(update={"total_chunks": len(fitted)})
+        embeddings = self.embedding_manager.embed_texts([chunk.text for chunk in fitted]) if fitted else None
+        old_ids = [chunk.chunk_id for chunk in self.metadata_store.get_all_chunks([document.document_id])]
+        if old_ids:
+            self.vector_store.remove_vectors(old_ids)
+            self.keyword_search.remove_chunks(old_ids)
+        if fitted:
+            self.vector_store.add_vectors([chunk.chunk_id for chunk in fitted], embeddings)
+        self.metadata_store.add_document(updated, fitted)
+        self.keyword_search.add_chunks(fitted)
+
     def list_documents(self) -> DocumentListResponse:
         """List all indexed documents."""
         docs = self.metadata_store.list_documents()
@@ -220,12 +241,16 @@ class DocumentService:
     @serialized_mutation
     def delete_document(self, document_id: str) -> bool:
         """
-        Delete a document, remove its disk file, and rebuild the FAISS & BM25 index
-        from remaining documents to guarantee its passages are completely excluded.
+        Delete a document and its index entries without re-embedding the library.
         """
         doc = self.metadata_store.get_document(document_id)
         if not doc:
             return False
+
+        chunk_ids = [chunk.chunk_id for chunk in self.metadata_store.get_all_chunks([document_id])]
+        self.vector_store.remove_vectors(chunk_ids)
+        self.keyword_search.remove_chunks(chunk_ids)
+        self.metadata_store.delete_document(document_id)
 
         # Remove disk file
         file_path = self.documents_dir / f"{document_id}.pdf"
@@ -235,11 +260,6 @@ class DocumentService:
             except OSError as e:
                 logger.warning(f"Could not delete physical PDF file {file_path}: {e}")
 
-        # Remove from metadata store
-        self.metadata_store.delete_document(document_id)
-
-        # Rebuild FAISS & BM25 indices from remaining chunks
-        self.rebuild_indices()
         return True
 
     @serialized_mutation

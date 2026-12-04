@@ -136,7 +136,7 @@ def temp_test_env(monkeypatch):
     container = deps.AppContainer()
     container.metadata_store = MetadataStore(metadata_path=meta_file)
     container.vector_store = FAISSVectorStore(dimension=384, index_dir=indices_dir)
-    container.keyword_search = BM25KeywordSearch()
+    container.keyword_search = BM25KeywordSearch(index_dir=indices_dir)
     container.hybrid_retriever = HybridRetriever(
         metadata_store=container.metadata_store,
         vector_store=container.vector_store,

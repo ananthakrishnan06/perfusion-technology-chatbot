@@ -1,61 +1,17 @@
+"""Disk-backed BM25 keyword retrieval for the 512 MB backend."""
+
 import re
+import sqlite3
 import threading
+from pathlib import Path
 from typing import List, Optional, Set, Tuple
-from rank_bm25 import BM25Okapi
+
 from config import settings
 from schemas.document import ChunkMetadata
 
 
 class BM25KeywordSearch:
-    """
-    Keyword retrieval engine using BM25Okapi, optimized for Perfusion Technology
-    abbreviations, hyphenated medical compounds, and numerical values.
-    """
-
-    def __init__(self):
-        self._lock = threading.RLock()
-        self.chunk_ids: List[str] = []
-        self.corpus_chunks: List[ChunkMetadata] = []
-        self.bm25: Optional[BM25Okapi] = None
-
-    @staticmethod
-    def tokenize(text: str) -> List[str]:
-        """
-        Tokenize text preserving medical abbreviations, hyphenated terms, and numbers.
-        Example: 'acid-base balance during CPB' -> ['acid-base', 'acid', 'base', 'balance', 'during', 'cpb']
-        """
-        if not text:
-            return []
-
-        # Find words including hyphenated words and alphanumeric sequences
-        tokens = re.findall(r"[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*", text.lower())
-
-        expanded_tokens: List[str] = []
-        for token in tokens:
-            expanded_tokens.append(token)
-            if "-" in token:
-                # Add subcomponents of hyphenated term
-                parts = token.split("-")
-                expanded_tokens.extend([p for p in parts if p])
-
-        return expanded_tokens
-
-    def index_chunks(self, chunks: List[ChunkMetadata]) -> None:
-        """
-        Build or rebuild the BM25 index from a list of chunks.
-        """
-        with self._lock:
-            self.corpus_chunks = list(chunks)
-            self.chunk_ids = [c.chunk_id for c in chunks]
-
-            if not chunks:
-                self.bm25 = None
-                return
-
-            tokenized_corpus = [self.tokenize(c.text) for c in chunks]
-            # Ensure no completely empty token lists to prevent BM25 divide-by-zero
-            tokenized_corpus = [tokens if tokens else ["empty"] for tokens in tokenized_corpus]
-            self.bm25 = BM25Okapi(tokenized_corpus)
+    """Search passage keywords with SQLite FTS5 without a full Python corpus."""
 
     QUERY_STOPWORDS = {
         "what", "is", "the", "how", "are", "of", "and", "in", "to", "for", "with",
@@ -63,47 +19,68 @@ class BM25KeywordSearch:
         "an", "a", "can", "should", "could", "would", "about", "describe"
     }
 
-    def search(
-        self,
-        query: str,
-        top_k: int = settings.TOP_K_BM25,
-        allowed_chunk_ids: Optional[Set[str]] = None
-    ) -> List[Tuple[str, float]]:
-        """
-        Search indexed chunks for keyword relevance.
-        Returns list of (chunk_id, score).
-        """
+    def __init__(self, index_dir: Path = settings.INDICES_DIR):
+        self._lock = threading.RLock()
+        index_dir.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(index_dir / "keyword.sqlite", check_same_thread=False)
+        self._db.execute("PRAGMA cache_size=-2048")
+        self._db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts5(chunk_id UNINDEXED, tokens)")
+        self._db.commit()
+
+    @staticmethod
+    def tokenize(text: str) -> List[str]:
+        if not text:
+            return []
+        tokens = re.findall(r"[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*", text.lower())
+        expanded = []
+        for token in tokens:
+            expanded.append(token)
+            if "-" in token:
+                expanded.extend(part for part in token.split("-") if part)
+        return expanded
+
+    def _rows(self, chunks: List[ChunkMetadata]):
+        for chunk in chunks:
+            yield chunk.chunk_id, " ".join(self.tokenize(chunk.text)) or "empty"
+
+    def index_chunks(self, chunks: List[ChunkMetadata]) -> None:
+        """Replace the index in one transaction so a failed rebuild retains the old one."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM passages")
+            self._db.executemany("INSERT INTO passages(chunk_id, tokens) VALUES (?, ?)", self._rows(chunks))
+
+    def add_chunks(self, chunks: List[ChunkMetadata]) -> None:
+        with self._lock, self._db:
+            self._db.executemany("INSERT INTO passages(chunk_id, tokens) VALUES (?, ?)", self._rows(chunks))
+
+    def remove_chunks(self, chunk_ids: List[str]) -> None:
+        with self._lock, self._db:
+            self._db.executemany("DELETE FROM passages WHERE chunk_id = ?", ((cid,) for cid in chunk_ids))
+
+    def search(self, query: str, top_k: int = settings.TOP_K_BM25,
+               allowed_chunk_ids: Optional[Set[str]] = None) -> List[Tuple[str, float]]:
+        if top_k <= 0:
+            return []
+        tokens = self.tokenize(query)
+        terms = [token for token in tokens if token not in self.QUERY_STOPWORDS] or tokens
+        if not terms:
+            return []
+        expression = " OR ".join(f'"{term}"' for term in dict.fromkeys(terms))
+        statement = ("SELECT chunk_id, bm25(passages) AS score FROM passages "
+                     "WHERE passages MATCH ? ORDER BY score")
+        parameters = (expression,)
+        if allowed_chunk_ids is None:
+            statement += " LIMIT ?"
+            parameters = (expression, top_k)
         with self._lock:
-            if self.bm25 is None or len(self.chunk_ids) == 0:
-                return []
-
-            tokens = self.tokenize(query)
-            # Filter common question stopwords while preserving clinical tokens
-            tokenized_query = [t for t in tokens if t not in self.QUERY_STOPWORDS]
-            if not tokenized_query:
-                tokenized_query = tokens
-
-            raw_scores = self.bm25.get_scores(tokenized_query)
-
-            # Collect results with score > 0
-            scored_candidates: List[Tuple[str, float]] = []
-            for idx, score in enumerate(raw_scores):
-                if score <= 0:
+            results = []
+            for chunk_id, score in self._db.execute(statement, parameters):
+                if allowed_chunk_ids is not None and chunk_id not in allowed_chunk_ids:
                     continue
-
-                cid = self.chunk_ids[idx]
-                if allowed_chunk_ids is not None and cid not in allowed_chunk_ids:
-                    continue
-
-                scored_candidates.append((cid, float(score)))
-
-            # Sort descending by score
-            scored_candidates.sort(key=lambda x: x[1], reverse=True)
-            return scored_candidates[:top_k]
+                results.append((chunk_id, -float(score)))
+                if len(results) == top_k:
+                    break
+            return results
 
     def clear(self) -> None:
-        with self._lock:
-            self.chunk_ids = []
-            self.corpus_chunks = []
-            self.bm25 = None
-
+        self.index_chunks([])

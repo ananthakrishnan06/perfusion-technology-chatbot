@@ -143,6 +143,18 @@ def test_bm25_keyword_search(sample_test_chunks):
     assert len(filtered) == 0
 
 
+def test_keyword_index_can_append_remove_and_reopen(tmp_path, sample_test_chunks):
+    index = BM25KeywordSearch(index_dir=tmp_path)
+    index.index_chunks(sample_test_chunks[:1])
+    assert index.search("heparin", top_k=3) == []
+    index.add_chunks(sample_test_chunks[1:])
+    assert index.search("ACT monitoring heparin", top_k=3)[0][0] == "chunk_heparin_act"
+    index.remove_chunks(["chunk_heparin_act"])
+    assert all(cid != "chunk_heparin_act" for cid, _ in index.search("heparin", top_k=3))
+    reopened = BM25KeywordSearch(index_dir=tmp_path)
+    assert all(cid != "chunk_heparin_act" for cid, _ in reopened.search("heparin", top_k=3))
+
+
 def test_hybrid_retrieval_rrf(temp_test_env, sample_test_chunks):
     """Test Reciprocal Rank Fusion hybrid retrieval combining FAISS and BM25."""
     container = temp_test_env["container"]

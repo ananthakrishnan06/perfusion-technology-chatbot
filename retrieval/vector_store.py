@@ -72,6 +72,23 @@ class FAISSVectorStore:
             self.save_to_disk()
             logger.info(f"Added {len(unique_ids)} vectors to FAISS index. Total: {self.index.ntotal}")
 
+    def remove_vectors(self, removed_chunk_ids: List[str]) -> None:
+        """Remove selected flat-index rows without recomputing other embeddings."""
+        with self._lock:
+            removed = set(removed_chunk_ids)
+            indices = np.asarray(
+                [index for index, cid in enumerate(self.chunk_ids) if cid in removed],
+                dtype=np.int64,
+            )
+            if not len(indices):
+                return
+            count = self.index.remove_ids(indices)
+            if count != len(indices):
+                raise RuntimeError("FAISS removed fewer passages than requested.")
+            self.chunk_ids = [cid for cid in self.chunk_ids if cid not in removed]
+            self.chunk_id_set.difference_update(removed)
+            self.save_to_disk()
+
     def search(
         self,
         query_vector: np.ndarray,

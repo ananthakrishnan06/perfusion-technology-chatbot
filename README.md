@@ -64,7 +64,7 @@ JSON REST API Response
 
 3. **Hybrid Retrieval (Dense + Sparse):**
    - **Semantic Search:** FAISS (`IndexFlatIP` with L2-normalized vectors) powered by `BAAI/bge-small-en-v1.5`.
-   - **Keyword Search:** `rank-bm25` (BM25Okapi) with a perfusion-aware tokenizer that preserves technical acronyms (`CPB`, `ECMO`, `ACT`, `PaO2`, `SvO2`), hyphens (`acid-base`), and decimals (`7.40`).
+   - **Keyword Search:** SQLite FTS5 BM25 with a perfusion-aware tokenizer for technical acronyms, hyphenated terms, and numbers. The index stays on disk to fit the 512 MB backend.
    - **Rank Fusion:** Reciprocal Rank Fusion (RRF, $k=60$) combining semantic and keyword rankings safely.
    - **Document Filtering:** Allows scoping queries to specific document IDs.
 

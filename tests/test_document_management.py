@@ -1,5 +1,6 @@
 import pytest
 from services.document_service import DocumentService
+from storage.metadata_store import MetadataStore
 
 
 def test_document_ingestion_and_listing(temp_test_env, sample_perfusion_pdf_bytes):
@@ -59,6 +60,7 @@ def test_document_deletion_and_search_exclusion(temp_test_env, sample_perfusion_
     # Ingest document
     res = doc_service.process_pdf_file(sample_perfusion_pdf_bytes, "deleteme.pdf")
     doc_id = res.document_id
+    indexed_vectors = container.vector_store.total_vectors
 
     # Verify search returns results before deletion
     before_search = retriever.retrieve(query="heparin and ACT monitoring", top_k=3)
@@ -71,6 +73,7 @@ def test_document_deletion_and_search_exclusion(temp_test_env, sample_perfusion_
     # Verify document no longer exists
     assert doc_service.get_document(doc_id) is None
     assert doc_service.list_documents().total_documents == 0
+    assert container.vector_store.total_vectors == indexed_vectors - res.chunk_count
 
     # Verify search returns NO results after deletion
     after_search = retriever.retrieve(query="heparin and ACT monitoring", top_k=3)
@@ -88,4 +91,18 @@ def test_index_rebuild(temp_test_env, sample_perfusion_pdf_bytes):
     assert rebuild_res["status"] == "success"
     assert rebuild_res["total_documents"] == 1
     assert rebuild_res["total_chunks_indexed"] >= 3
+
+
+def test_metadata_save_preserves_categories_and_passages(temp_test_env, sample_perfusion_pdf_bytes):
+    service = temp_test_env["container"].document_service
+    result = service.process_pdf_file(sample_perfusion_pdf_bytes, "notes.pdf", {"subject": "Cœur & bypass"})
+    assert result.processing_status == "indexed"
+
+    restored = MetadataStore(temp_test_env["settings"].METADATA_FILE)
+    document = restored.get_document(result.document_id)
+    assert document.subject == "Cœur & bypass"
+    assert document.total_chunks == result.chunk_count
+    assert [chunk.text for chunk in restored.get_all_chunks([result.document_id])] == [
+        chunk.text for chunk in service.metadata_store.get_all_chunks([result.document_id])
+    ]
 

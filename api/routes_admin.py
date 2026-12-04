@@ -411,7 +411,7 @@ def preview(doc_id: str, page: int = 1, admin=Depends(require_admin), service=De
 def index_pdf(service, db, admin, data, name, categories):
     from schemas.document import DocumentMetadata
     import hashlib
-    result = service.process_pdf_file(data, name)
+    result = service.process_pdf_file(data, name, categories.model_dump())
     if result.processing_status == "indexed" and not result.chunk_count:
         doc = service.metadata_store.get_document(result.document_id)
         service.metadata_store.delete_document(result.document_id)
@@ -423,7 +423,6 @@ def index_pdf(service, db, admin, data, name, categories):
         result.error_details = "The PDF has no extractable text. Enable OCR and reprocess."
         audit(db, admin.sub, "pdf_index_failed", result.document_id)
     elif result.processing_status == "indexed":
-        store_categories(service, result.document_id, categories)
         audit(db, admin.sub, "pdf_uploaded", result.document_id)
     elif result.processing_status == "failed":
         doc_id = str(uuid.uuid4())

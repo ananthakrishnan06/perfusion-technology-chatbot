@@ -31,6 +31,9 @@ class MetadataStore:
         with self._lock:
             # If replacing an existing document with the same ID, clean up old chunk references
             if doc_meta.document_id in self.documents:
+                previous = self.documents[doc_meta.document_id]
+                if self.hash_to_doc_id.get(previous.file_hash) == doc_meta.document_id:
+                    self.hash_to_doc_id.pop(previous.file_hash, None)
                 old_chunk_ids = self.doc_to_chunk_ids.get(doc_meta.document_id, [])
                 for cid in old_chunk_ids:
                     self.chunks.pop(cid, None)
@@ -120,15 +123,25 @@ class MetadataStore:
             self.metadata_path.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = self.metadata_path.with_suffix(".tmp")
 
-            data = {
-                "version": settings.APP_VERSION,
-                "documents": {k: v.model_dump() for k, v in self.documents.items()},
-                "chunks": {k: v.model_dump() for k, v in self.chunks.items()}
-            }
-
             try:
                 with open(tmp_path, "w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=2, ensure_ascii=False)
+                    f.write('{"version":')
+                    json.dump(settings.APP_VERSION, f)
+                    f.write(',"documents":{')
+                    for index, (doc_id, doc) in enumerate(self.documents.items()):
+                        if index:
+                            f.write(",")
+                        json.dump(doc_id, f)
+                        f.write(":")
+                        json.dump(doc.model_dump(), f, ensure_ascii=False)
+                    f.write('},"chunks":{')
+                    for index, (chunk_id, chunk) in enumerate(self.chunks.items()):
+                        if index:
+                            f.write(",")
+                        json.dump(chunk_id, f)
+                        f.write(":")
+                        json.dump(chunk.model_dump(), f, ensure_ascii=False)
+                    f.write("}}")
                 # Atomic replace
                 if tmp_path.exists():
                     os.replace(tmp_path, self.metadata_path)

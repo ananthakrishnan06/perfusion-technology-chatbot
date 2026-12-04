@@ -199,7 +199,7 @@ function categoryFields(doc = {}) {
   }
   return [fields, () => Object.fromEntries(categories.map(key=>[key,inputs[key].value.trim()]))];
 }
-function upload(files, tags, progress, replacement = "") {
+function upload(files, tags, progress, status, replacement = "") {
   return new Promise((resolve,reject)=>{
     const form = new FormData();
     for (const file of files) form.append("files",file);
@@ -212,7 +212,10 @@ function upload(files, tags, progress, replacement = "") {
     xhr.upload.onprogress = event => {
       if (event.lengthComputable) progress.value = event.loaded / event.total;
     };
-    xhr.upload.onload = () => { progress.removeAttribute("value"); };
+    xhr.upload.onload = () => {
+      progress.removeAttribute("value");
+      status.textContent = "File received. Preparing it for the library…";
+    };
     xhr.onerror = () => reject(new Error("Upload connection failed."));
     xhr.onload = () => {
       if (xhr.status===401) location.replace("/");
@@ -243,7 +246,7 @@ function uploader(doc) {
     if (!selected.length || (doc && selected.length!==1)) throw new Error("Choose a PDF first.");
     progress.hidden=false;progress.value=0;
     try {
-      const result=await upload(selected,values(),progress,doc?.document_id);
+      const result=await upload(selected,values(),progress,status,doc?.document_id);
       notify(result.map(row=>row.original_filename+" · "+(documentStatus[row.processing_status] ?? "Check the library")).join(", "));
       if (dialog.open) dialog.close();
       if (active === "Overview") await show("Study materials");
