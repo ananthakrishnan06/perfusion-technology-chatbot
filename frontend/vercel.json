@@ -4,30 +4,30 @@
   "cleanUrls": true,
   "redirects": [
     { "source": "/admin", "destination": "/api/v1/admin/page", "permanent": false },
-    { "source": "/maintenance", "destination": "/", "permanent": false },
-    { "source": "/app", "destination": "/", "permanent": false },
-    { "source": "/app/", "destination": "/", "permanent": false }
+    { "source": "/", "destination": "/maintenance", "permanent": false },
+    { "source": "/app", "destination": "/maintenance", "permanent": false },
+    { "source": "/app/", "destination": "/maintenance", "permanent": false }
   ],
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://perfusion-backend.onrender.com/api/:path*"
+      "destination": "https://<your-azure-container-app>.azurecontainerapps.io/api/:path*"
     },
     {
       "source": "/health",
-      "destination": "https://perfusion-backend.onrender.com/health"
+      "destination": "https://<your-azure-container-app>.azurecontainerapps.io/health"
     },
     {
       "source": "/docs",
-      "destination": "https://perfusion-backend.onrender.com/docs"
+      "destination": "https://<your-azure-container-app>.azurecontainerapps.io/docs"
     },
     {
       "source": "/openapi.json",
-      "destination": "https://perfusion-backend.onrender.com/openapi.json"
+      "destination": "https://<your-azure-container-app>.azurecontainerapps.io/openapi.json"
     },
     {
       "source": "/app/:path*",
-      "destination": "/:path*"
+      "destination": "/maintenance"
     }
   ],
   "headers": [
