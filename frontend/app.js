@@ -136,7 +136,10 @@ function setAuthenticatedUser(newUser) {
 
   renderAuthUI();
   bypassLoginToGuest();
-  loadDocuments();
+  const savedView = localStorage.getItem(`perfusion_view_${newUser.sub}`);
+  const restoredView = ['home', 'chat', 'library', 'calculators', 'cases'].includes(savedView) ? savedView : 'home';
+  switchView(restoredView);
+  if (restoredView !== 'library') loadDocuments();
   loadConversationsList();
   if (state.currentConversationId) {
     loadConversationSession(state.currentConversationId, false, false);
@@ -154,6 +157,7 @@ function clearAuthenticatedUser() {
   }
 
   state.user = null;
+  switchView('home');
   documentFetchSeq++;
   state.documents = [];
   populateSourceFilters();
@@ -207,7 +211,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const urlParams = new URLSearchParams(window.location.search);
-  const authReady = finishGoogleRedirect().then(initAuth).catch(error => {
+  const authReady = finishGoogleRedirect().then(() => initAuth(urlParams.has('code'))).catch(error => {
     console.debug('Session initialization failed', error);
   });
   checkHealth();
@@ -449,6 +453,7 @@ function closeMobileSidebar() {
 
 function switchView(viewName) {
   state.activeView = viewName;
+  if (state.user?.sub) localStorage.setItem(`perfusion_view_${state.user.sub}`, viewName);
   closeMobileSidebar();
 
   const contentScrollArea = document.getElementById('content-scroll-area');
@@ -1633,7 +1638,7 @@ async function loadDocuments() {
     state.documents.forEach(doc => {
       const fileType = /\.docx$/i.test(doc.filename) ? 'DOCX' : 'PDF';
       const tr = document.createElement('tr');
-      tr.className = 'hover:bg-neutral-50/70 transition';
+      tr.className = 'library-document-row hover:bg-neutral-50/70 transition';
       tr.innerHTML = `
         <td class="py-3 px-4 font-medium text-neutral-900 flex items-center space-x-2">
           <i data-lucide="file-text" class="w-4 h-4 text-amber-700 flex-shrink-0"></i>
@@ -1856,27 +1861,41 @@ async function checkBrowserSession() {
   }
 }
 
-async function initAuth() {
+async function initAuth(oauthCallback = false) {
   if (!document.getElementById('auth-container')) return;
   const configPromise = fetchAuthConfig();
 
   try {
-    const me = await apiFetch('/api/v1/auth/me');
-    await configPromise;
-    if (me.ok) {
-      authCheckPending = false;
-      setAuthenticatedUser(await me.json());
-    } else if (me.status === 401) {
-      const renewed = await refreshBrowserSession();
-      if (renewed.ok) {
-        authCheckPending = false;
-        setAuthenticatedUser(await renewed.json());
-      } else if (renewed.status === 401) {
-        if (window.supabaseClient) {
-          const { data } = await window.supabaseClient.auth.getSession();
-          if (data?.session?.access_token) await syncSupabaseSession(data.session);
+    let restoredFromOAuth = false;
+    if (oauthCallback) {
+      await configPromise;
+      if (window.supabaseClient) {
+        const { data } = await window.supabaseClient.auth.getSession();
+        if (data?.session?.access_token) await syncSupabaseSession(data.session);
+        if (state.user) {
+          authCheckPending = false;
+          restoredFromOAuth = true;
         }
-        authCheckPending = !authConfigLoaded && !state.user;
+      }
+    }
+    if (!restoredFromOAuth) {
+      const me = await apiFetch('/api/v1/auth/me');
+      if (me.ok) {
+        authCheckPending = false;
+        setAuthenticatedUser(await me.json());
+      } else if (me.status === 401) {
+        await configPromise;
+        const renewed = await refreshBrowserSession();
+        if (renewed.ok) {
+          authCheckPending = false;
+          setAuthenticatedUser(await renewed.json());
+        } else if (renewed.status === 401) {
+          if (window.supabaseClient) {
+            const { data } = await window.supabaseClient.auth.getSession();
+            if (data?.session?.access_token) await syncSupabaseSession(data.session);
+          }
+          authCheckPending = !authConfigLoaded && !state.user;
+        }
       }
     }
   } catch (error) {
@@ -2606,10 +2625,12 @@ function closeGoogleAuthModal() {
 }
 
 async function handleSignOut() {
+  showLoginLoading('Signing out...', 'Securing your session...', 'Ending your session...');
   try {
     const result = await apiFetch('/api/v1/auth/logout', { method: 'POST' });
     if (!result.ok) throw new Error('Sign-out failed. Please try again.');
   } catch (e) {
+    hideLoginLoading();
     showToastNotification('Sign-out failed. Please try again.', 'error');
     return;
   }

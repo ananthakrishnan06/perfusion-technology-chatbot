@@ -298,4 +298,57 @@ body.keyboard-open #view-chat {
   animation: bannerSlideDown 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@media (max-width: 639px) {
+  .library-documents { display: block; min-width: 0 !important; }
+  .library-documents thead { display: none; }
+  .library-documents tbody { display: block; }
+  .library-documents .library-document-row {
+    display: block;
+    padding: 1rem;
+    border-bottom: 1px solid #eae5dc;
+  }
+  .library-documents .library-document-row td {
+    display: block;
+    padding: 0;
+    text-align: left;
+  }
+  .library-documents .library-document-row td:first-child {
+    display: flex;
+    margin-bottom: .75rem;
+  }
+  .library-documents .library-document-row td:first-child .truncate {
+    max-width: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .library-documents .library-document-row td:nth-child(2),
+  .library-documents .library-document-row td:nth-child(3) {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    margin-top: .5rem;
+  }
+  .library-documents .library-document-row td:nth-child(2)::before { content: 'Length'; }
+  .library-documents .library-document-row td:nth-child(3)::before { content: 'Status'; }
+  .library-documents .library-document-row td:nth-child(2)::before,
+  .library-documents .library-document-row td:nth-child(3)::before {
+    width: 3.5rem;
+    flex: none;
+    color: #737373;
+    font-weight: 600;
+  }
+  .library-documents .library-document-row td:last-child {
+    margin-top: .875rem;
+    padding-top: .75rem;
+    border-top: 1px solid #eae5dc;
+  }
+  .library-documents .library-document-row td:last-child > div { justify-content: flex-start; }
+  .library-documents .library-document-row td:last-child button {
+    min-height: 40px;
+    padding: .5rem .75rem;
+    border-radius: .5rem;
+    background: #faf8f4;
+  }
+}
+
 

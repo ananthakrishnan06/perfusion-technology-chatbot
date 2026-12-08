@@ -3,6 +3,7 @@ Authentication Router for Google Sign-In and User Session Management.
 Supports Google Identity Services (GSI) verification via Google tokeninfo API.
 """
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -834,17 +835,24 @@ async def logout(request: Request, response: Response, authorization: Optional[s
         from storage.admin_models import AppSession
         from storage.db import get_session_factory
         profile = valid_profile
-        factory = get_session_factory()
-        if profile and factory:
-            with factory.begin() as db:
-                row = db.query(AppSession).filter_by(digest=digest(token)).first()
-                if row:
-                    row.revoked = True
-                if profile.role == "admin":
-                    audit(db, profile.sub, "admin_logout")
-        revoke_token(token)
+        def revoke_current_session():
+            factory = get_session_factory()
+            if factory:
+                with factory.begin() as db:
+                    row = db.query(AppSession).filter_by(digest=digest(token)).first()
+                    if row:
+                        row.revoked = True
+                    if profile.role == "admin":
+                        audit(db, profile.sub, "admin_logout")
+            revoke_token(token)
+
         if is_supabase_configured() and not token.startswith("v2."):
-            await supabase_request("POST", "/logout", bearer_token=token)
+            await asyncio.gather(
+                run_in_threadpool(revoke_current_session),
+                supabase_request("POST", "/logout", bearer_token=token),
+            )
+        else:
+            await run_in_threadpool(revoke_current_session)
     elif browser_session(request) and is_supabase_configured():
         # An expired access JWT must not leave a usable refresh cookie behind.
         refresh_token = request.cookies.get(REFRESH_COOKIE, "")
@@ -859,14 +867,19 @@ async def logout(request: Request, response: Response, authorization: Optional[s
                     from storage.admin_state import digest
                     from storage.admin_models import AppSession
                     from storage.db import get_session_factory
-                    factory = get_session_factory()
-                    if factory:
-                        with factory.begin() as db:
-                            row = db.query(AppSession).filter_by(digest=digest(renewed_token), user_id=renewed_profile.sub).first()
-                            if row:
-                                row.revoked = True
-                    revoke_token(renewed_token)
-                    await supabase_request("POST", "/logout", bearer_token=renewed_token)
+                    def revoke_renewed_session():
+                        factory = get_session_factory()
+                        if factory:
+                            with factory.begin() as db:
+                                row = db.query(AppSession).filter_by(digest=digest(renewed_token), user_id=renewed_profile.sub).first()
+                                if row:
+                                    row.revoked = True
+                        revoke_token(renewed_token)
+
+                    await asyncio.gather(
+                        run_in_threadpool(revoke_renewed_session),
+                        supabase_request("POST", "/logout", bearer_token=renewed_token),
+                    )
     if browser_session(request):
         response.delete_cookie(SESSION_COOKIE, path="/api/")
         response.delete_cookie(REFRESH_COOKIE, path="/api/v1/auth")
