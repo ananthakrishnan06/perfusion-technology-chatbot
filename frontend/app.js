@@ -2248,7 +2248,7 @@ async function initiateGoogleSignIn() {
       const { data, error } = await window.supabaseClient.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: window.location.origin
+          redirectTo: window.location.origin + window.location.pathname
         }
       });
 
