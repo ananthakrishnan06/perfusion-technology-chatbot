@@ -38,10 +38,10 @@ jobs:
           tags: ${{ secrets.AZURE_ACR_NAME }}.azurecr.io/perfusion-backend:${{ github.sha }},${{ secrets.AZURE_ACR_NAME }}.azurecr.io/perfusion-backend:latest
 
       - name: Deploy to Azure Container Apps
-        uses: azure/container-apps-deploy-action@v2
+        uses: azure/cli@v2
         with:
-          acrName: ${{ secrets.AZURE_ACR_NAME }}
-          containerAppName: ${{ secrets.AZURE_CONTAINER_APP_NAME }}
-          resourceGroup: ${{ secrets.AZURE_RESOURCE_GROUP }}
-          imageToDeploy: ${{ secrets.AZURE_ACR_NAME }}.azurecr.io/perfusion-backend:${{ github.sha }}
-          targetPort: 8080
+          inlineScript: |
+            az containerapp update \
+              --name "${{ secrets.AZURE_CONTAINER_APP_NAME }}" \
+              --resource-group "${{ secrets.AZURE_RESOURCE_GROUP }}" \
+              --image "${{ secrets.AZURE_ACR_NAME }}.azurecr.io/perfusion-backend:${{ github.sha }}"

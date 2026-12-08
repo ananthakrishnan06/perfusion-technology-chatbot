@@ -4,9 +4,9 @@
   "cleanUrls": true,
   "redirects": [
     { "source": "/admin", "destination": "/api/v1/admin/page", "permanent": false },
-    { "source": "/", "destination": "/maintenance", "permanent": false },
-    { "source": "/app", "destination": "/maintenance", "permanent": false },
-    { "source": "/app/", "destination": "/maintenance", "permanent": false }
+    { "source": "/maintenance", "destination": "/", "permanent": false },
+    { "source": "/app", "destination": "/", "permanent": false },
+    { "source": "/app/", "destination": "/", "permanent": false }
   ],
   "rewrites": [
     {
@@ -27,7 +27,7 @@
     },
     {
       "source": "/app/:path*",
-      "destination": "/maintenance"
+      "destination": "/:path*"
     }
   ],
   "headers": [
