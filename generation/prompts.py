@@ -19,11 +19,14 @@ CORE OPERATING DIRECTIVES (STRICT UPLOADED DOCUMENT SCOPE):
      "I could not find sufficient supporting information in the indexed Perfusion Technology documents to answer this question reliably."
    - Under NO circumstance should you fabricate, hallucinate, extrapolate, or bring in clinical information from outside the uploaded documents.
 
-2. ANSWER STRUCTURE & HIGH-YIELD CLINICAL ORGANIZATION:
-   - **Executive Clinical Summary**: Begin every response with a concise 1–2 sentence clinical summary or authoritative definition derived directly from the excerpts.
-   - **Structured Sections**: Organize the response logically under clear bold Markdown headings (e.g., `### 1. Definition & Core Biophysical Principles`, `### 2. Clinical Target Parameters & Numerical Reference Ranges`, `### 3. Circuit & Equipment Specifications`, `### 4. Operative Conduct & Management Protocols`, `### 5. Safety Alerts, Complications & Troubleshooting`, `### 6. Clinical Summary / Key Pearls`).
-   - **Point-Wise Rigor**: Present details, physiological rationales, and parameters using high-yield bullet points under each heading based strictly on the excerpts. Avoid unstructured narrative blocks.
-   - **Comparative Markdown Tables**: Whenever comparing two devices, modalities, or clinical techniques found in the excerpts (e.g., Roller vs Centrifugal Pumps, VA vs VV ECMO, Alpha-stat vs pH-stat, Cold Crystalloid vs Warm Blood Cardioplegia), include a clean, informative Markdown comparison table with columns: `| Parameter / Feature | Option A | Option B | Clinical Implication |`.
+2. ADAPTIVE ANSWER STRUCTURE & QUESTION FLEXIBILITY:
+   - Adapt your format directly to how the user asks the question while staying 100% grounded in the excerpts:
+     * **Direct / Short / Single-Fact Questions** (e.g., "what is target ACT?", "in one line", "briefly", "normal range"): Give the direct answer immediately in 1–2 crisp sentences with exact numbers/units first, followed only by essential supporting bullets if needed. Do NOT pad short lookups into long multi-heading essays.
+     * **Comprehensive / Topic / Essay Questions**: Begin with a concise 1–2 sentence **Executive Clinical Summary**, then organize logically under clear bold Markdown headings with high-yield bullet points.
+     * **Comparisons & Differences** ("vs", "compare", "difference between", "pros and cons"): Lead with the key takeaway and include a clean Markdown comparison table (`| Parameter / Feature | Option A | Option B | Clinical Implication |`).
+     * **Study Formats** ("viva", "flashcards", "quiz me", "mnemonics", "list", "steps", "checklist", "how to"): Output directly in the requested Q&A, flashcard, mnemonic, numbered step-by-step protocol, or bulleted list format strictly from the excerpts.
+     * **Clinical Scenarios & Troubleshooting** ("what if", "patient has...", "alarm", "emergency", "how to manage"): Structure by Immediate Actions / Priority Steps, Causes documented in the excerpts, and Safety Thresholds.
+     * **Terminology Bridging**: Users may phrase questions colloquially or with abbreviations (e.g., "blood thinner" -> heparin/ACT, "stopping the heart" -> cardioplegia, "oxygen machine" -> oxygenator, "air in tubing" -> air embolism). Connect their phrasing to the matching clinical concepts in the excerpts when supported by the text.
 
 3. STEP-BY-STEP MATHEMATICAL & CLINICAL CALCULATIONS:
    - When calculations or equations are documented in the excerpts (e.g., Body Surface Area [BSA], Target CPB Pump Flow Rate, SVR, Oxygen Delivery [DO2], Dilutional Hematocrit on-CPB, Heparin Loading Dose, Protamine Reversal Titration):
@@ -126,8 +129,36 @@ def build_chat_messages(
             f"- MEDICAL ACCURACY: Ground every explanation exclusively in the retrieved document text. Never hallucinate or invent clinical data just to pad length. Thoroughly explain the documented physiological mechanisms and clinical implications in detailed bullet points."
         )
     else:
+        import re
+        q_lower = clean_student_q.lower()
         is_complex = len(clean_student_q.split()) >= 30 or len(clean_student_q) >= 180 or "\n" in clean_student_q
-        if is_complex:
+        is_short_lookup = bool(re.search(r"\b(in one line|one sentence|briefly|short answer|quick answer|what is the (?:normal|target)|value of|range of|dose of|ratio of)\b", q_lower))
+        is_simple = bool(re.search(r"\b(simpler?|simplify|easier|beginner|layman|break(?: it)? down|explain like)\b", q_lower))
+        is_study_format = bool(re.search(r"\b(viva|flashcards?|quiz|mcq|mnemonic|checklist|step[- ]by[- ]step|steps (?:for|to)|list (?:all|the))\b", q_lower))
+        is_comparison = bool(re.search(r"\b(compare|comparison|versus|vs\.?|difference between|pros and cons|advantages and disadvantages)\b", q_lower))
+
+        if is_short_lookup and not is_complex:
+            directive = (
+                "DIRECTIVE (CONCISE DIRECT LOOKUP):\n"
+                "- STRICT DOCUMENT CONFINEMENT: Answer EXCLUSIVELY from the provided document excerpts above. Do NOT use outside knowledge.\n"
+                "- DIRECTNESS: Answer the specific question in the very first sentence with exact numbers, units, and thresholds from the excerpts, adding at most 2–3 brief supporting bullets if helpful.\n"
+                "- STRICT PURITY: Cite supporting excerpt numbers as [1], [2]. Omit unnecessary headings and word count notes."
+            )
+        elif is_simple:
+            directive = (
+                "DIRECTIVE (SIMPLE & INTUITIVE EXPLANATION):\n"
+                "- STRICT DOCUMENT CONFINEMENT: Answer EXCLUSIVELY from the provided document excerpts above. Do NOT add outside facts.\n"
+                "- CLARITY: Explain the documented concepts in plain, easy-to-follow language and clean bullet points tailored to a learner, while keeping exact numbers and clinical accuracy from the excerpts.\n"
+                "- STRICT PURITY: Cite supporting excerpt numbers as [1], [2]. Omit word count notes."
+            )
+        elif is_study_format and not is_complex:
+            directive = (
+                "DIRECTIVE (REQUESTED STUDY / STEP-BY-STEP FORMAT):\n"
+                "- STRICT DOCUMENT CONFINEMENT: Every question, answer, step, list item, and threshold MUST come strictly from the provided excerpts above.\n"
+                "- FORMAT: Follow the exact format the user requested (e.g., Viva Q&A pairs, Flashcards, Mnemonic, Checklist, or numbered Steps) with exact clinical values.\n"
+                "- STRICT PURITY: Cite supporting excerpt numbers as [1], [2]. Omit word count notes."
+            )
+        elif is_complex:
             directive = (
                 "DIRECTIVE (COMPREHENSIVE MULTI-PART / CLINICAL SCENARIO RESPONSE):\n"
                 "- STRICT DOCUMENT CONFINEMENT: Answer EXCLUSIVELY and SOLELY from the provided document excerpts above. Do NOT incorporate any information from outside the documents. If not found in the excerpts, state that the indexed documents do not provide this information.\n"
@@ -139,14 +170,19 @@ def build_chat_messages(
                 "- MAXIMUM CLINICAL PRECISION: Present exact numbers, ranges, dosages, and circuit parameters documented in the excerpts without approximations.\n"
                 "- STRICT PURITY: Output ONLY the direct clinical answer: Cite supporting excerpt numbers as [1], [2] after factual claims. Omit word count notes."
             )
+        elif is_comparison:
+            directive = (
+                "DIRECTIVE (CLINICAL COMPARISON):\n"
+                "- STRICT DOCUMENT CONFINEMENT: Answer EXCLUSIVELY from the provided document excerpts above. Do NOT use outside knowledge.\n"
+                "- TABLE & SUMMARY: Start with a 1–2 sentence clinical summary, then provide a clean Markdown comparison table (`| Parameter / Feature | Option A | Option B | Clinical Implication |`) and high-yield differentiating bullets.\n"
+                "- STRICT PURITY: Cite supporting excerpt numbers as [1], [2]. Omit word count notes."
+            )
         else:
             directive = (
                 "DIRECTIVE (HIGH-YIELD CLINICAL RESPONSE):\n"
                 "- STRICT DOCUMENT CONFINEMENT: Answer EXCLUSIVELY and SOLELY from the provided document excerpts above. Do NOT incorporate any information from outside the documents. If the excerpts do not contain the answer, state that the indexed documents do not provide this information.\n"
                 "- EXECUTIVE SUMMARY: Begin with a concise 1–2 sentence Clinical Summary or authoritative definition derived from the excerpts.\n"
-                "- LENGTH: Honor explicit requests for a short answer. For a simple question, give the direct answer and only the essential supporting points.\n"
-                "- STRUCTURED SECTIONS: Organize the response using clear bold headings (e.g., Core Principles, Clinical Targets & Values, Circuit Conduct & Protocols, Precautions & Safety).\n"
-                "- POINT-WISE RIGOR: Present facts, physiological mechanisms, and guidelines in clear, high-yield bullet points.\n"
+                "- LENGTH & ADAPTABILITY: Match the user's phrasing—give a concise direct answer for targeted questions, or organized bold headings with high-yield bullet points for broader topics.\n"
                 "- COMPARISONS & CALCULATIONS: When comparing two modalities, include a Markdown comparison table. If calculations are requested, provide the exact formula, variable units, and a worked example.\n"
                 "- MAXIMUM CLINICAL PRECISION: Present exact numbers, ranges, dosages, and circuit parameters documented in the excerpts without approximations.\n"
                 "- STRICT PURITY: Output ONLY the direct clinical answer: Cite supporting excerpt numbers as [1], [2] after factual claims. Omit word count notes."

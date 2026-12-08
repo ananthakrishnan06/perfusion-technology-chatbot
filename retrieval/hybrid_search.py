@@ -8,6 +8,7 @@ from retrieval.embeddings import EmbeddingManager
 from retrieval.vector_store import FAISSVectorStore
 from retrieval.keyword_search import BM25KeywordSearch
 from retrieval.reranker import CrossEncoderReranker
+from retrieval.query_expansion import expand_perfusion_query, focus_search_query
 
 logger = logging.getLogger(__name__)
 
@@ -74,25 +75,52 @@ class HybridRetriever:
         actual_bm25_k = max(top_k_bm25, top_k * 2)
 
         # 1 & 2. Concurrently execute Dense Semantic Search (FAISS) and Sparse Keyword Search (BM25)
+        expanded_query = expand_perfusion_query(query)
+        focused_query = focus_search_query(query)
+        raw_stripped = query.strip(" ?.,!:")
+
+        def _merge_scores(hits_list: List[List[Tuple[str, float]]]) -> List[Tuple[str, float]]:
+            best: Dict[str, float] = {}
+            for hits in hits_list:
+                for cid, score in hits:
+                    if cid not in best or score > best[cid]:
+                        best[cid] = score
+            return sorted(best.items(), key=lambda x: x[1], reverse=True)
+
         def _execute_semantic() -> List[Tuple[str, float]]:
             try:
-                query_vector = self.embedding_manager.embed_query(query)
-                return self.vector_store.search(
-                    query_vector=query_vector,
-                    top_k=actual_semantic_k,
-                    allowed_chunk_ids=allowed_chunk_ids
-                )
+                variants = [query]
+                if expanded_query != query:
+                    variants.append(expanded_query)
+                elif focused_query and focused_query.lower() != raw_stripped.lower():
+                    variants.append(focused_query)
+                batches = []
+                for variant in variants:
+                    q_vec = self.embedding_manager.embed_query(variant)
+                    batches.append(self.vector_store.search(
+                        query_vector=q_vec,
+                        top_k=actual_semantic_k,
+                        allowed_chunk_ids=allowed_chunk_ids
+                    ))
+                return batches[0] if len(batches) == 1 else _merge_scores(batches)
             except Exception as e:
                 logger.error(f"Semantic search failed: {e}")
                 return []
 
         def _execute_bm25() -> List[Tuple[str, float]]:
             try:
-                return self.keyword_search.search(
-                    query=query,
-                    top_k=actual_bm25_k,
-                    allowed_chunk_ids=allowed_chunk_ids
-                )
+                bm25_variants = [expanded_query]
+                if focused_query and focused_query.lower() != expanded_query.lower():
+                    bm25_variants.append(focused_query)
+                batches = [
+                    self.keyword_search.search(
+                        query=variant,
+                        top_k=actual_bm25_k,
+                        allowed_chunk_ids=allowed_chunk_ids
+                    )
+                    for variant in bm25_variants
+                ]
+                return batches[0] if len(batches) == 1 else _merge_scores(batches)
             except Exception as e:
                 logger.error(f"BM25 search failed: {e}")
                 return []

@@ -188,7 +188,15 @@ class AnswerGenerator:
 
         # Check for referential pronouns or conversational directives that actually depend on prior turn
         referential_pronouns = r"\b(it|its|this|that|these|those|the above|previous|earlier|former|latter|they|them)\b"
-        followup_directives = r"\b(easier|simpler|simplify|break it down|more detail|tell me more|expand on|what about|how about|pediatric|formula|calculation|table|pros and cons|advantages|disadvantages|complications|troubleshooting|management|steps)\b"
+        followup_directives = (
+            r"\b(easier|simpler|simplify|break it down|more detail|tell me more|expand on|"
+            r"what about|how about|pediatric|formula|calculation|table|pros and cons|"
+            r"advantages|disadvantages|complications|troubleshooting|management|steps|"
+            r"viva|flashcards?|mcq|quiz|mnemonic|example|case|scenario|difference|compare|"
+            r"versus|vs|short|brief|one line|summarize|summary|bullet|points|list|why|"
+            r"causes|mechanism|indications|contraindications|precautions|protocol|normal|"
+            r"range|dose|dosage|target)\b"
+        )
 
         has_pronoun = bool(re.search(referential_pronouns, clean_q, re.IGNORECASE))
         has_directive = bool(re.search(followup_directives, clean_q, re.IGNORECASE))
