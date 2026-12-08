@@ -30,12 +30,12 @@ class GeminiClientWrapper:
     FALLBACK_MODELS = [
         "gemini-3.5-flash",
         "gemini-flash-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest",
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-2.5-pro",
-        "gemini-pro-latest",
-        "gemini-3.5-flash-lite",
-        "gemini-flash-lite-latest"
+        "gemini-pro-latest"
     ]
 
     def __init__(
@@ -214,7 +214,7 @@ class GeminiClientWrapper:
             **config_kwargs,
         )
 
-        models_to_try = self._get_models_to_try()[:2]
+        models_to_try = self._get_models_to_try()[:4]
         last_error = None
 
         for model_name in models_to_try:
@@ -234,7 +234,8 @@ class GeminiClientWrapper:
             except Exception as e:
                 last_error = e
                 logger.warning(f"Gemini streaming error with model '{model_name}': {e}.")
-                if tokens_emitted or getattr(e, "code", None) != 404:
+                code = getattr(e, "code", None)
+                if tokens_emitted or code not in (404, 429, 500, 502, 503, 504):
                     raise GeminiAPIError("Gemini could not complete the answer stream.") from e
 
         error_msg = f"Gemini streaming failed across models {models_to_try}: {last_error}"
