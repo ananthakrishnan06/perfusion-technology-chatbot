@@ -290,12 +290,20 @@ def restore_library(service):
                     summary["updated"] += 1
                 continue
 
-            with factory() as doc_db:
-                row = doc_db.get(KnowledgeDocument, doc_id)
-                if not row or row.deleted:
-                    continue
-                raw_chunks = row.chunks
-                raw_pdf = row.pdf
+            raw_chunks = None
+            raw_pdf = None
+            if needs_restore:
+                with factory() as doc_db:
+                    raw_chunks = doc_db.query(KnowledgeDocument.chunks).filter(
+                        KnowledgeDocument.id == doc_id,
+                        KnowledgeDocument.deleted.is_(False),
+                    ).scalar()
+            if needs_file or (needs_restore and not raw_chunks):
+                with factory() as doc_db:
+                    raw_pdf = doc_db.query(KnowledgeDocument.pdf).filter(
+                        KnowledgeDocument.id == doc_id,
+                        KnowledgeDocument.deleted.is_(False),
+                    ).scalar()
 
             if needs_file and raw_pdf:
                 service.documents_dir.mkdir(parents=True, exist_ok=True)
