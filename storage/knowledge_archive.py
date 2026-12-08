@@ -2,7 +2,7 @@
 import hashlib
 import logging
 
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 
 from schemas.document import ChunkMetadata, DocumentMetadata
@@ -298,16 +298,38 @@ def restore_library(service):
                         KnowledgeDocument.id == doc_id,
                         KnowledgeDocument.deleted.is_(False),
                     ).scalar()
-            if needs_file or (needs_restore and not raw_chunks):
+            if needs_restore and not raw_chunks:
                 with factory() as doc_db:
                     raw_pdf = doc_db.query(KnowledgeDocument.pdf).filter(
                         KnowledgeDocument.id == doc_id,
                         KnowledgeDocument.deleted.is_(False),
                     ).scalar()
 
-            if needs_file and raw_pdf:
+            if needs_file:
                 service.documents_dir.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(raw_pdf)
+                if raw_pdf:
+                    path.write_bytes(raw_pdf)
+                else:
+                    with factory() as doc_db:
+                        size = doc_db.query(func.length(KnowledgeDocument.pdf)).filter(
+                            KnowledgeDocument.id == doc_id,
+                            KnowledgeDocument.deleted.is_(False),
+                        ).scalar()
+                        if size:
+                            temporary = path.with_suffix(path.suffix + ".restoring")
+                            try:
+                                with temporary.open("wb") as output:
+                                    for offset in range(1, size + 1, 1024 * 1024):
+                                        block = doc_db.query(func.substr(KnowledgeDocument.pdf, offset, 1024 * 1024)).filter(
+                                            KnowledgeDocument.id == doc_id,
+                                            KnowledgeDocument.deleted.is_(False),
+                                        ).scalar()
+                                        if not block:
+                                            raise DurableStorageError("Archived document ended during restore.")
+                                        output.write(block)
+                                temporary.replace(path)
+                            finally:
+                                temporary.unlink(missing_ok=True)
 
             if needs_restore:
                 chunks = [ChunkMetadata.model_validate(c) for c in (raw_chunks or [])]
