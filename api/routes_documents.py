@@ -149,7 +149,7 @@ def list_documents(
     Requires verified user authentication.
     """
     documents = [
-        LibraryDocument(**doc.model_dump(), preview_available=library_document_path(doc_service, doc) is not None)
+        LibraryDocument(**doc.model_dump(), preview_available=library_document_path(doc_service, doc, restore_file=False) is not None)
         for doc in doc_service.metadata_store.list_documents()
         if doc.status == "indexed"
     ]
@@ -157,11 +157,16 @@ def list_documents(
     return LibraryResponse(documents=documents, total_documents=len(documents))
 
 
-def library_document_path(service, document):
+def library_document_path(service, document, *, restore_file=True):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", document.document_id):
         return None
     path = service.document_path(document)
-    return path if path.is_file() else None
+    if path.is_file():
+        return path
+    from storage.knowledge_archive import archived_file_exists, restore_archived_file
+    if restore_file:
+        return path if restore_archived_file(service, document) else None
+    return path if archived_file_exists(document.document_id) else None
 
 
 @router.get("/{document_id}/preview", summary="Read a page or section from a published document")

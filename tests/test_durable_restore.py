@@ -102,11 +102,7 @@ def test_simulated_restart_with_empty_data_dir_restores_pdf_and_docx_and_retriev
             MagicMock(return_value="Restored PDF and DOCX clinical answer."),
         )
 
-        # 1. Both files restored physically on disk
-        assert (data_dir / "documents" / f"{pdf_id}.pdf").read_bytes() == sample_perfusion_pdf_bytes
-        assert (data_dir / "documents" / f"{docx_id}.docx").read_bytes() == docx_payload
-
-        # 2. Admin library shows both documents + categories
+        # 1. Admin library shows both documents + categories
         admin_docs = restarted.get("/api/v1/admin/documents", headers=admin_auth_headers)
         assert admin_docs.status_code == 200
         by_id_admin = {d["document_id"]: d for d in admin_docs.json()}
@@ -114,7 +110,7 @@ def test_simulated_restart_with_empty_data_dir_restores_pdf_and_docx_and_retriev
         assert by_id_admin[pdf_id]["subject"] == "Bypass"
         assert by_id_admin[docx_id]["subject"] == "ECMO"
 
-        # 3. Chatbot member library shows both + preview_available=True
+        # 2. Chatbot member library shows both + preview_available=True
         lib_res = restarted.get("/api/v1/documents", headers=auth_headers)
         assert lib_res.status_code == 200
         by_id_lib = {d["document_id"]: d for d in lib_res.json()["documents"]}
@@ -122,15 +118,17 @@ def test_simulated_restart_with_empty_data_dir_restores_pdf_and_docx_and_retriev
         assert by_id_lib[pdf_id]["preview_available"] is True
         assert by_id_lib[docx_id]["preview_available"] is True
 
-        # 4. Previews and downloads work for both after restart
+        # 3. Previews and downloads restore originals on demand after restart
         assert restarted.get(f"/api/v1/admin/documents/{pdf_id}/preview?page=1", headers=admin_auth_headers).status_code == 200
         assert "ECMO cannulation" in restarted.get(
             f"/api/v1/admin/documents/{docx_id}/preview?page=1", headers=admin_auth_headers
         ).text
         assert restarted.get(f"/api/v1/documents/{pdf_id}/download", headers=auth_headers).content == sample_perfusion_pdf_bytes
         assert restarted.get(f"/api/v1/documents/{docx_id}/download", headers=auth_headers).content == docx_payload
+        assert (data_dir / "documents" / f"{pdf_id}.pdf").read_bytes() == sample_perfusion_pdf_bytes
+        assert (data_dir / "documents" / f"{docx_id}.docx").read_bytes() == docx_payload
 
-        # 5. Chatbot hybrid retrieval & chat endpoints search the restored chunks
+        # 4. Chatbot hybrid retrieval & chat endpoints search the restored chunks
         search_pdf = restarted.post(
             "/api/v1/retrieval/search",
             json={"query": "target ACT heparin cardiopulmonary bypass", "document_ids": [pdf_id], "top_k": 3},

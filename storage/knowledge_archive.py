@@ -237,7 +237,7 @@ def update_categories_durably(service, doc_id, categories_dict, *, actor):
     return updated
 
 
-def restore_library(service):
+def restore_library(service, *, restore_files=True):
     """Restore archived documents, chunks, vector embeddings, BM25 entries, and raw files from PostgreSQL."""
     factory = get_session_factory()
     if not factory:
@@ -280,7 +280,7 @@ def restore_library(service):
                 and (len(existing_chunks) == 0 or len(existing_chunks) != doc.total_chunks)
             )
             needs_restore = existing is None or replace_file or chunks_mismatch
-            needs_file = replace_file or not path.is_file()
+            needs_file = restore_files and (replace_file or not path.is_file())
 
             if not needs_restore and not needs_file:
                 categories = {key: getattr(doc, key) for key in ("course", "semester", "subject", "module", "topic")}
@@ -357,3 +357,48 @@ def restore_library(service):
         summary["errors"],
     )
     return summary
+
+
+def archived_file_exists(document_id: str) -> bool:
+    factory = get_session_factory()
+    if not factory:
+        return False
+    with factory() as db:
+        size = db.query(func.length(KnowledgeDocument.pdf)).filter(
+            KnowledgeDocument.id == document_id,
+            KnowledgeDocument.deleted.is_(False),
+        ).scalar()
+    return bool(size)
+
+
+def restore_archived_file(service, document) -> bool:
+    """Fetch a missing original in bounded chunks when it is first requested."""
+    path = service.document_path(document)
+    if path.is_file():
+        return True
+    factory = get_session_factory()
+    if not factory:
+        return False
+    with factory() as db:
+        size = db.query(func.length(KnowledgeDocument.pdf)).filter(
+            KnowledgeDocument.id == document.document_id,
+            KnowledgeDocument.deleted.is_(False),
+        ).scalar()
+        if not size:
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".restoring")
+        try:
+            with temporary.open("wb") as output:
+                for offset in range(1, size + 1, 1024 * 1024):
+                    block = db.query(func.substr(KnowledgeDocument.pdf, offset, 1024 * 1024)).filter(
+                        KnowledgeDocument.id == document.document_id,
+                        KnowledgeDocument.deleted.is_(False),
+                    ).scalar()
+                    if not block:
+                        raise DurableStorageError("Archived document ended during restore.")
+                    output.write(block)
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return True

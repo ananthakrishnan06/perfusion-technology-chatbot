@@ -53,7 +53,7 @@ async def lifespan(app: FastAPI):
     container.embedding_manager.warmup()
     if db_ready:
         from storage.knowledge_archive import restore_library
-        restore_library(container.document_service)
+        restore_library(container.document_service, restore_files=False)
     elif is_db_configured():
         logger.error("PostgreSQL database unavailable at startup; archived uploads could not be restored.")
     chunk_ids = {chunk.chunk_id for chunk in container.metadata_store.get_all_chunks()}

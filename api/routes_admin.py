@@ -429,7 +429,9 @@ def document_path(service, doc_id):
         raise HTTPException(404, "Document not found.")
     path = service.document_path(doc)
     if not path.is_file():
-        raise HTTPException(404, "The original document is unavailable on this server.")
+        from storage.knowledge_archive import restore_archived_file
+        if not restore_archived_file(service, doc):
+            raise HTTPException(404, "The original document is unavailable on this server.")
     return doc, path
 
 
