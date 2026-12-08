@@ -4,7 +4,7 @@
 // STRICT SECURITY POLICY: API calls, authentication tokens, private chat histories,
 // and user data are NEVER stored in CacheStorage.
 
-const CACHE_NAME = 'perfusion-ai-session-v22';
+const CACHE_NAME = 'perfusion-ai-session-v23';
 const SW_BASE = new URL('./', self.location.href).pathname;
 
 // Static Shell Assets to Pre-cache
@@ -14,7 +14,7 @@ const PRECACHE_ASSETS = [
   SW_BASE + 'style.css?v=20261018_v10',
   SW_BASE + 'config.js?v=3',
   SW_BASE + 'vendor/katex/katex.min.js',
-  SW_BASE + 'app.js?v=22',
+  SW_BASE + 'app.js?v=23',
   SW_BASE + 'manifest.json',
   SW_BASE + 'icons/icon-192.png',
   SW_BASE + 'icons/icon-512.png',

@@ -47,7 +47,8 @@ if not SESSION_SECRET or SESSION_SECRET in ("your_strong_random_secret_key", "pe
 
 session_signer = URLSafeTimedSerializer(SESSION_SECRET, salt="session-v2")
 registration_signer = URLSafeTimedSerializer(SESSION_SECRET, salt="email-registration-v1")
-SESSION_MAX_AGE_SECONDS = 7 * 24 * 3600
+SESSION_MAX_AGE_SECONDS = 30 * 24 * 3600
+REFRESH_COOKIE = "perfusion_refresh"
 
 
 # In-memory cache of revoked token hashes (SHA-256)
@@ -546,6 +547,17 @@ def deliver_profile(profile, request, response, *, remember_me: bool = True):
     return profile
 
 
+def set_refresh_cookie(request: Request, response: Response, refresh_token: str) -> None:
+    """Keep the provider refresh token out of JavaScript and ordinary API requests."""
+    if not browser_session(request) or not refresh_token:
+        return
+    response.set_cookie(
+        REFRESH_COOKIE, refresh_token, httponly=True,
+        secure=request.url.scheme == "https" or request.url.hostname not in {"localhost", "127.0.0.1", "testserver", "::1"},
+        samesite="lax", path="/api/v1/auth", max_age=SESSION_MAX_AGE_SECONDS,
+    )
+
+
 def request_token(request, authorization):
     if authorization:
         if not authorization.startswith("Bearer "):
@@ -816,11 +828,12 @@ async def me_endpoint(current_user: UserProfile = Depends(get_current_user)):
 @router.post("/logout")
 async def logout(request: Request, response: Response, authorization: Optional[str] = Header(None)):
     token = request_token(request, authorization)
-    if token and await resolve_user_from_token(token):
+    valid_profile = await resolve_user_from_token(token) if token else None
+    if valid_profile:
         from storage.admin_state import audit, digest
         from storage.admin_models import AppSession
         from storage.db import get_session_factory
-        profile = await resolve_user_from_token(token)
+        profile = valid_profile
         factory = get_session_factory()
         if profile and factory:
             with factory.begin() as db:
@@ -832,8 +845,31 @@ async def logout(request: Request, response: Response, authorization: Optional[s
         revoke_token(token)
         if is_supabase_configured() and not token.startswith("v2."):
             await supabase_request("POST", "/logout", bearer_token=token)
+    elif browser_session(request) and is_supabase_configured():
+        # An expired access JWT must not leave a usable refresh cookie behind.
+        refresh_token = request.cookies.get(REFRESH_COOKIE, "")
+        if refresh_token:
+            code, refreshed = await supabase_request(
+                "POST", "/token?grant_type=refresh_token", json_data={"refresh_token": refresh_token}
+            )
+            if code == 200 and refreshed.get("access_token"):
+                renewed_token = refreshed["access_token"]
+                renewed_profile = await resolve_user_from_token(renewed_token)
+                if renewed_profile:
+                    from storage.admin_state import digest
+                    from storage.admin_models import AppSession
+                    from storage.db import get_session_factory
+                    factory = get_session_factory()
+                    if factory:
+                        with factory.begin() as db:
+                            row = db.query(AppSession).filter_by(digest=digest(renewed_token), user_id=renewed_profile.sub).first()
+                            if row:
+                                row.revoked = True
+                    revoke_token(renewed_token)
+                    await supabase_request("POST", "/logout", bearer_token=renewed_token)
     if browser_session(request):
         response.delete_cookie(SESSION_COOKIE, path="/api/")
+        response.delete_cookie(REFRESH_COOKIE, path="/api/v1/auth")
     response.headers["Cache-Control"] = "no-store"
     return {"status": "success"}
 
@@ -862,12 +898,40 @@ async def sync_supabase_session(payload: SupabaseSessionSyncRequest, request: Re
             raise HTTPException(401, "Invalid session.")
         profile = supabase_profile(resp_data, token)
         _persist_user_to_db(profile)
-        return deliver_profile(profile, request, response)
+        delivered = deliver_profile(profile, request, response)
+        if payload.refresh_token:
+            set_refresh_cookie(request, response, payload.refresh_token)
+        return delivered
 
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail="Supabase is not configured on the server."
     )
+
+
+@router.post("/refresh", response_model=UserProfile)
+async def refresh_browser_session(request: Request, response: Response):
+    """Rotate a Supabase refresh token stored only in a secure browser cookie."""
+    if not browser_session(request):
+        raise HTTPException(403, "Browser session required.")
+    refresh_token = request.cookies.get(REFRESH_COOKIE, "")
+    if not is_supabase_configured() or not refresh_token or len(refresh_token) > 4096:
+        raise HTTPException(401, "Sign in again.")
+
+    code, data = await supabase_request(
+        "POST", "/token?grant_type=refresh_token", json_data={"refresh_token": refresh_token}
+    )
+    if code == 503:
+        raise HTTPException(503, "Authentication service is temporarily unavailable.")
+    if code != 200 or not data.get("access_token") or not data.get("refresh_token"):
+        raise HTTPException(401, "Session expired. Sign in again.")
+    user_code, user_data = await supabase_request("GET", "/user", bearer_token=data["access_token"])
+    if user_code != 200:
+        raise HTTPException(503 if user_code == 503 else 401, "Session could not be restored.")
+    profile = supabase_profile(user_data, data["access_token"])
+    delivered = deliver_profile(profile, request, response)
+    set_refresh_cookie(request, response, data["refresh_token"])
+    return delivered
 
 
 @router.post("/recover-password")
@@ -973,7 +1037,10 @@ async def login_with_email(payload: EmailLoginRequest, request: Request, respons
         profile = supabase_profile(user_info, access_token)
         _persist_user_to_db(profile)
         logger.info("User authenticated via Supabase (%s)", profile.sub)
-        return deliver_profile(profile, request, response, remember_me=payload.remember_me)
+        delivered = deliver_profile(profile, request, response, remember_me=payload.remember_me)
+        if payload.remember_me:
+            set_refresh_cookie(request, response, resp_data.get("refresh_token", ""))
+        return delivered
 
     # 2. Local Database Authentication (when Supabase is pending setup)
     from storage.db import is_db_configured, get_session_factory

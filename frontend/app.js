@@ -24,8 +24,33 @@ function getAuthHeaders(extraHeaders = {}) {
   return { ...extraHeaders, 'X-Perfusion-Session': 'cookie' };
 }
 
-function apiFetch(path, options = {}) {
-  return fetch(apiEndpoint(path), { ...options, headers: getAuthHeaders(options.headers), credentials: 'include' });
+let sessionRefreshPromise = null;
+
+function refreshBrowserSession() {
+  if (!sessionRefreshPromise) {
+    sessionRefreshPromise = fetch(apiEndpoint('/api/v1/auth/refresh'), {
+      method: 'POST', headers: getAuthHeaders(), credentials: 'include'
+    }).finally(() => { sessionRefreshPromise = null; });
+  }
+  return sessionRefreshPromise.then(response => response.clone());
+}
+
+async function apiFetch(path, options = {}) {
+  const request = { ...options, headers: getAuthHeaders(options.headers), credentials: 'include' };
+  const response = await fetch(apiEndpoint(path), request);
+  if (response.status !== 401 || path.startsWith('/api/v1/auth/')) return response;
+  const refreshed = await refreshBrowserSession();
+  if (!refreshed.ok) return response;
+  const restoredUser = await refreshed.json();
+  if (state.user?.sub && state.user.sub !== restoredUser.sub) {
+    setAuthenticatedUser(restoredUser);
+    return response;
+  }
+  if (state.user) {
+    state.user = restoredUser;
+    renderAuthUI();
+  }
+  return fetch(apiEndpoint(path), request);
 }
 
 let conversationFetchSeq = 0;
@@ -34,6 +59,8 @@ let isConversationLoading = false;
 let activeChatRequest = null;
 let documentFetchSeq = 0;
 let loginLoadingInterval = null;
+let authCheckPending = true;
+let authClickListenerInstalled = false;
 
 function showLoginLoading(
   title = "Signing in with Google...",
@@ -210,6 +237,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         switchView(mapped);
       }
     }
+  } else if (authCheckPending) {
+    const loading = document.getElementById('session-loading');
+    if (loading) loading.textContent = 'Checking your session. Reconnecting…';
+    const retry = setInterval(async () => {
+      if (state.user) { clearInterval(retry); return; }
+      await initAuth();
+      if (state.user || !authCheckPending) {
+        clearInterval(retry);
+        if (!state.user) openLoginScreen();
+      }
+    }, 5000);
   } else {
     openLoginScreen();
   }
@@ -1800,8 +1838,18 @@ async function checkBrowserSession() {
   try {
     const response = await apiFetch('/api/v1/auth/me');
     if (response.status === 401 && state.user === user) {
-      clearAuthenticatedUser();
-      openLoginScreen();
+      const renewed = await refreshBrowserSession();
+      if (renewed.ok) {
+        const restoredUser = await renewed.json();
+        if (restoredUser.sub !== user.sub) setAuthenticatedUser(restoredUser);
+        else {
+          state.user = restoredUser;
+          renderAuthUI();
+        }
+      } else if (renewed.status === 401 && state.user === user) {
+        clearAuthenticatedUser();
+        openLoginScreen();
+      }
     }
   } catch (error) {
     console.debug('Session check unavailable', error);
@@ -1810,18 +1858,32 @@ async function checkBrowserSession() {
 
 async function initAuth() {
   if (!document.getElementById('auth-container')) return;
-  renderAuthUI();
-  fetchAuthConfig();
+  await fetchAuthConfig();
 
   try {
     const me = await apiFetch('/api/v1/auth/me');
-    if (me.ok) setAuthenticatedUser(await me.json());
+    if (me.ok) {
+      authCheckPending = false;
+      setAuthenticatedUser(await me.json());
+    } else if (me.status === 401) {
+      const renewed = await refreshBrowserSession();
+      if (renewed.ok) {
+        authCheckPending = false;
+        setAuthenticatedUser(await renewed.json());
+      } else if (renewed.status === 401) {
+        if (window.supabaseClient) {
+          const { data } = await window.supabaseClient.auth.getSession();
+          if (data?.session?.access_token) await syncSupabaseSession(data.session);
+        }
+        authCheckPending = !authConfigLoaded && !state.user;
+      }
+    }
   } catch (error) {
     console.debug('Session unavailable', error);
   }
 
   // Close user dropdown when clicking outside
-  document.addEventListener('click', (e) => {
+  if (!authClickListenerInstalled) document.addEventListener('click', (e) => {
     const authContainer = document.getElementById('auth-container');
     const dropdown = document.getElementById('user-dropdown-menu');
     if (dropdown && !dropdown.classList.contains('hidden')) {
@@ -1830,6 +1892,7 @@ async function initAuth() {
       }
     }
   });
+  authClickListenerInstalled = true;
 }
 
 let authConfigLoaded = false;
@@ -1941,26 +2004,14 @@ function initSupabaseClient() {
       window.supabaseClient = window.supabase.createClient(
         state.authConfig.supabase_url,
         state.authConfig.supabase_anon_key,
-        { auth: { flowType: 'pkce', storage } }
+        { auth: { flowType: 'pkce', storage, persistSession: true, autoRefreshToken: false } }
       );
       console.log('Supabase client initialized successfully.');
-
-      // Check for active session
-      window.supabaseClient.auth.getSession().then(({ data }) => {
-        const session = data?.session;
-        if (session && session.access_token && (!state.user || !state.user.authenticated)) {
-          syncSupabaseSession(session.access_token);
-        }
-      }).catch(err => console.debug('Supabase getSession error:', err));
 
       // Listen to auth state changes
       window.supabaseClient.auth.onAuthStateChange(async (event, session) => {
         if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token) {
-          await syncSupabaseSession(session.access_token);
-        } else if (event === 'SIGNED_OUT') {
-          if (state.user) {
-            clearAuthenticatedUser();
-          }
+          await syncSupabaseSession(session);
         }
       });
     } catch (e) {
@@ -1969,7 +2020,26 @@ function initSupabaseClient() {
   }
 }
 
-async function syncSupabaseSession(accessToken) {
+let sessionSyncPromise = null;
+let sessionSyncToken = null;
+let lastSyncedAccessToken = null;
+
+async function syncSupabaseSession(session) {
+  if (!session?.access_token) return null;
+  if (session.access_token === lastSyncedAccessToken && state.user) return state.user;
+  if (sessionSyncPromise && sessionSyncToken === session.access_token) return sessionSyncPromise;
+  sessionSyncToken = session.access_token;
+  const sync = performSupabaseSessionSync(session).finally(() => {
+    if (sessionSyncPromise === sync) {
+      sessionSyncPromise = null;
+      sessionSyncToken = null;
+    }
+  });
+  sessionSyncPromise = sync;
+  return sessionSyncPromise;
+}
+
+async function performSupabaseSessionSync(session) {
   showLoginLoading(
     "Signing in with Google...",
     "Synchronizing user profile and isolating your clinical workspace...",
@@ -1979,11 +2049,18 @@ async function syncSupabaseSession(accessToken) {
     const res = await apiFetch('/api/v1/auth/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ access_token: accessToken })
+      body: JSON.stringify({ access_token: session.access_token, refresh_token: session.refresh_token })
     });
     if (res.ok) {
       const user = await res.json();
-      setAuthenticatedUser(user);
+      lastSyncedAccessToken = session.access_token;
+      authCheckPending = false;
+      if (state.user?.sub === user.sub) {
+        state.user = user;
+        renderAuthUI();
+      } else {
+        setAuthenticatedUser(user);
+      }
       showAuthNotification(`Signed in as ${user.name}`);
       // Clean up URL hash if returned from OAuth redirect
       if (window.location.hash && (window.location.hash.includes('access_token') || window.location.hash.includes('type='))) {

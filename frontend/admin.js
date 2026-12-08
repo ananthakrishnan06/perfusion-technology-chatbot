@@ -322,12 +322,12 @@ async function documents() {
 }
 async function users() {
   const rows=await data("/admin/users");
-  const [label,search]=field("Search by name","search","","search");
+  const [label,search]=field("Search by name or email","search","","search");
   const status=select([["","All statuses"],["active","Active"],["blocked","Blocked"],["suspended","Suspended"]]);status.setAttribute("aria-label","Account status");
   const listing=tag("div");
   function draw() {
-    listing.replaceChildren(table(["Name","Status","Joined","Last sign-in","Last active","Activities","Access","Actions"],
-      rows.filter(row=>row.username.toLowerCase().includes(search.value.toLowerCase())&&(!status.value||status.value===row.status)).map(row=>{
+    listing.replaceChildren(table(["Name","Email","Status","Joined","Last sign-in","Last active","Activities","Access","Actions"],
+      rows.filter(row=>(row.username.toLowerCase().includes(search.value.toLowerCase())||row.email.toLowerCase().includes(search.value.toLowerCase()))&&(!status.value||status.value===row.status)).map(row=>{
         const perform=async(action,extra={})=>{await data("/admin/users/"+encodeURIComponent(row.id),{action,...extra});notify("Account updated.");await refresh();};
         const actions=container(button("Activity",()=>show("Usage reports",row.id)));
         if(row.role!=="admin"){
@@ -337,7 +337,7 @@ async function users() {
             button("Set daily limit",()=>{const [label,input]=field("Daily requests (blank uses default)","limit",row.daily_limit,"number");content.replaceChildren(label,button("Save limit",async()=>{await perform("limit",{daily_limit:input.value?Number(input.value):null});dialog.close();}));dialog.showModal();}),
             button("Delete",()=>confirmAction("Permanently delete "+row.username+" and their conversations?",()=>perform("delete",{confirmation:row.id}))));
         }
-        return [row.username,(accountStatus[row.status] ?? "Unavailable")+" · "+(row.online?"Online":"Offline"),date(row.registered),date(row.last_login),date(row.last_active),row.requests,row.role==="admin"?"Administrator":"Member",actions];
+        return [row.username,row.email,(accountStatus[row.status] ?? "Unavailable")+" · "+(row.online?"Online":"Offline"),date(row.registered),date(row.last_login),date(row.last_active),row.requests,row.role==="admin"?"Administrator":"Member",actions];
       })));
   }
   search.oninput=draw;status.onchange=draw;draw();
@@ -346,8 +346,8 @@ async function users() {
 async function sessions() {
   const rows=await data("/admin/sessions");
   return [button("Sign out all members",()=>confirmAction("End every normal user session?",async()=>{await data("/admin/sessions/logout-all",{});await refresh();})),
-    table(["Name","Signed in","Last active","Duration","Device or browser","Status","Actions"],rows.map(row=>
-    [row.username,date(row.login),date(row.last_active),Math.floor(row.duration_seconds/60)+" min",row.browser,sessionStatus[row.status] ?? "Unavailable",
+    table(["Name","Email","Signed in","Last active","Duration","Device or browser","Status","Actions"],rows.map(row=>
+    [row.username,row.email,date(row.login),date(row.last_active),Math.floor(row.duration_seconds/60)+" min",row.browser,sessionStatus[row.status] ?? "Unavailable",
       row.can_sign_out ? container(button("Sign out this device",()=>confirmAction("End this session?",async()=>{await api("/admin/sessions/"+row.id,undefined,"DELETE");await refresh();})),
         button("Sign out all devices",()=>confirmAction("End all sessions for "+row.username+"?",async()=>{await data("/admin/users/"+encodeURIComponent(row.user_id),{action:"logout"});await refresh();}))) : "—" ]))];
 }

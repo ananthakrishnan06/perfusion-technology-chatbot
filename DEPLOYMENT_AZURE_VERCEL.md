@@ -161,6 +161,13 @@ Once your Vercel URL is live (e.g. `https://perfusion-ai.vercel.app`), update th
    ```
 5. Click **Save**.
 
+### 3. Persistent browser sessions
+
+- Keep the frontend on its Vercel origin and route `/api/*` through the Vercel rewrite to Azure. The access and refresh cookies are host-only, `HttpOnly`, `Secure` on HTTPS, and scoped to the API paths; they are not shared between the Vercel and Azure hostnames.
+- In Azure, set `FRONTEND_URL` to the exact public Vercel origin and include that origin in `CORS_ORIGINS` if the frontend makes direct requests. Keep `SUPABASE_URL` and `SUPABASE_ANON_KEY` configured. Use a stable, random `SECRET_KEY` for signed local sessions.
+- The default browser session limit is 30 days. If an existing `session_minutes` value was saved in admin settings, that value still controls the session lifetime. Set it to `43200` only if a 30-day policy is intended. Supabase session time limits and revoked sessions can end a login sooner.
+- After deployment, verify Google sign-in, page refresh, browser restart, expired access token recovery, logout, and user-specific chat history on the public Vercel domain.
+
 ---
 
 ## Verification Checklist

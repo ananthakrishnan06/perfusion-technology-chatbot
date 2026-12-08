@@ -83,6 +83,7 @@ class PasswordRecoveryRequest(BaseModel):
 class SupabaseSessionSyncRequest(BaseModel):
     """Sync frontend Supabase session token to backend."""
     access_token: str = Field(..., description="Supabase Auth JWT access token")
+    refresh_token: Optional[str] = Field(None, description="Supabase one-time refresh token")
 
 
 

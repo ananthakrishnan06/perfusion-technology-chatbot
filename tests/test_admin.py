@@ -56,9 +56,10 @@ def test_admin_tracks_and_revokes_user_session(test_client, verified_registratio
     report = test_client.get("/api/v1/admin/usage?export=true", headers=admin_auth_headers)
     assert report.status_code == 200 and result.json()["sub"] in report.text and "private@" not in report.text
     records = test_client.get("/api/v1/admin/users", headers=admin_auth_headers)
-    assert "private@" not in records.text and "Student One" in records.text
+    assert "private@example.org" in records.text and "Student One" in records.text
+    assert test_client.get("/api/v1/admin/users?search=private%40example.org", headers=admin_auth_headers).json()[0]["email"] == "private@example.org"
     sessions = test_client.get("/api/v1/admin/sessions", headers=admin_auth_headers)
-    assert "private@" not in sessions.text and token not in sessions.text
+    assert "private@example.org" in sessions.text and token not in sessions.text
     session = next(row for row in sessions.json() if row["user_id"] == result.json()["sub"])
     assert test_client.delete("/api/v1/admin/sessions/" + session["id"], headers=admin_auth_headers).status_code == 200
     assert test_client.get("/api/v1/auth/me", headers=headers).status_code == 401
@@ -199,7 +200,7 @@ def test_admin_sessions_only_offer_actions_for_current_member_sessions(test_clie
             User(id="staff", name="Staff", email="staff@example.org", role="administrator"),
             User(id="member", name="Member", email="member@example.org"),
             AppSession(id="staff-session", digest="1", user_id="staff", browser="Chrome", started=now, seen=now),
-            AppSession(id="expired-session", digest="2", user_id="member", browser="Chrome", started=now-timedelta(days=8), seen=now),
+            AppSession(id="expired-session", digest="2", user_id="member", browser="Chrome", started=now-timedelta(days=31), seen=now),
             AppSession(id="current-session", digest="3", user_id="member", browser="Chrome", started=now-timedelta(days=2), seen=now),
         ])
     data = test_client.get("/api/v1/admin/sessions", headers=admin_auth_headers)

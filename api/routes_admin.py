@@ -155,9 +155,9 @@ def users(search: str = "", status: str = "", admin=Depends(require_admin), db: 
         if current == "active" and control and control.blocked_until and control.blocked_until > utcnow():
             current = "blocked"
         label = username(user)
-        if (search and search.casefold() not in label.casefold()) or (status and current != status):
+        if (search and search.casefold() not in label.casefold() and search.casefold() not in user.email.casefold()) or (status and current != status):
             continue
-        rows.append({"id": user.id, "username": label, "status": current, "online": user.id in online and current == "active",
+        rows.append({"id": user.id, "username": label, "email": user.email, "status": current, "online": user.id in online and current == "active",
                      "registered": stamp(user.created_at), "last_login": stamp(user.last_login_at), "last_active": stamp(seen.get(user.id)),
                      "requests": counts.get(user.id, 0), "tokens": None, "role": "admin" if protected_user(user) else "user",
                      "daily_limit": control.daily_limit if control else None})
@@ -214,7 +214,7 @@ def sessions(admin=Depends(require_admin), db: Session = Depends(admin_db)):
     limit = session_limit(db)
     for row, user in db.query(AppSession, User).join(User, User.id == AppSession.user_id).order_by(AppSession.seen.desc()).limit(1000):
         expired = row.started + timedelta(minutes=limit) <= now
-        result.append({"id": row.id, "user_id": user.id, "username": username(user), "browser": row.browser,
+        result.append({"id": row.id, "user_id": user.id, "username": username(user), "email": user.email, "browser": row.browser,
                        "login": stamp(row.started), "last_active": stamp(row.seen),
                        "can_sign_out": not protected_user(user) and not row.revoked and not expired,
                        "duration_seconds": max(0, int(((row.seen if row.revoked or expired else now) - row.started).total_seconds())),
@@ -264,7 +264,7 @@ class SystemSettings(BaseModel):
     maintenance: bool = False
     primary_llm: str = Field("groq", pattern="^(groq|gemini)$")
     retrieval_limit: int = Field(20, ge=1, le=20)
-    session_minutes: int = Field(1440, ge=5, le=43200)
+    session_minutes: int = Field(43200, ge=5, le=43200)
 
 
 @router.get("/settings")
@@ -272,7 +272,7 @@ def get_settings(admin=Depends(require_admin), db: Session = Depends(admin_db)):
     default_llm = settings.PRIMARY_LLM_PROVIDER.strip().lower()
     if default_llm not in ("groq", "gemini"):
         default_llm = "groq"
-    return SystemSettings(**({"max_pdf_mb": settings.MAX_UPLOAD_SIZE_MB, "session_minutes": 10080, "primary_llm": default_llm} | options(db)))
+    return SystemSettings(**({"max_pdf_mb": settings.MAX_UPLOAD_SIZE_MB, "session_minutes": 43200, "primary_llm": default_llm} | options(db)))
 
 
 @router.put("/settings")
