@@ -89,11 +89,11 @@
         </div>
         <div class="text-left flex-1 min-w-0 pr-2">
           <div class="flex items-center space-x-2">
-            <span id="backend-loading-title" class="text-xs font-semibold tracking-wide text-amber-300">Backend is loading...</span>
+            <span id="backend-loading-title" class="text-xs font-semibold tracking-wide text-amber-300">Connecting to the server...</span>
             <span class="text-[9px] font-mono-code px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 uppercase font-medium">Server Waking Up</span>
           </div>
           <p id="backend-loading-desc" class="text-[11px] text-stone-300 mt-0.5 leading-snug">
-            Free cloud instances sleep after inactivity. Please hold on while the clinical server initializes (~30s)...
+            Please wait while the clinical service becomes available.
           </p>
         </div>
         <button onclick="hideBackendLoading()" class="p-1 text-stone-400 hover:text-white rounded-lg hover:bg-stone-800 transition cursor-pointer" aria-label="Dismiss loading banner">
@@ -161,7 +161,7 @@
           <div id="login-backend-alert" class="hidden mb-3.5 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 text-left flex items-center space-x-2.5">
             <div class="w-3.5 h-3.5 rounded-full border-2 border-amber-600 border-t-transparent animate-spin flex-shrink-0"></div>
             <div class="text-[11px] leading-tight text-amber-950 font-medium">
-              Backend is loading (~30s). Guest mode & sign-in will connect automatically as soon as it's awake.
+              Connecting to the server. Sign-in will be available when the service is ready.
             </div>
           </div>
 
@@ -334,11 +334,6 @@
     <!-- Bottom Page Footer -->
     <footer class="py-4 text-center space-y-1 z-10 flex-shrink-0">
       <p class="text-[11px] text-stone-400 font-sans">For educational and clinical knowledge support</p>
-      <div class="text-[10px] font-mono-code text-stone-400 space-x-2">
-        <a href="#" class="hover:text-stone-600 transition">Privacy</a>
-        <span>•</span>
-        <a href="#" class="hover:text-stone-600 transition">Terms</a>
-      </div>
     </footer>
   </div>
 
@@ -650,7 +645,7 @@
             </h2>
 
             <p class="text-sm sm:text-base text-neutral-600 max-w-2xl mx-auto font-normal leading-relaxed">
-              A specialized clinical decision platform designed for clinical perfusionists, cardiothoracic surgical teams, and trainees. Grounded strictly in indexed cardiopulmonary bypass curricula, textbooks, and guidelines—with zero hallucination and page-level citation verification.
+              A specialized clinical reference platform for clinical perfusionists, cardiothoracic surgical teams, and trainees. Answers draw on indexed cardiopulmonary bypass curricula, textbooks, and guidelines with page-level citations.
             </p>
 
             <!-- Hero Action Buttons -->
@@ -680,7 +675,7 @@
                 <i data-lucide="shield-check" class="w-4 h-4"></i>
                 <span class="text-[10px] font-mono-code font-bold uppercase tracking-wider">100% Enclosed</span>
               </div>
-              <p class="text-sm font-editorial font-bold text-darktext">Zero Hallucination</p>
+              <p class="text-sm font-editorial font-bold text-darktext">Evidence-Grounded Answers</p>
               <p class="text-[11px] text-neutral-500 leading-snug">Answers synthesized exclusively from indexed textbooks and institutional protocols.</p>
             </div>
 
@@ -990,7 +985,7 @@
               <span class="font-mono-code uppercase text-[11px] tracking-wider">Clinical Governance & Decision Support Notice</span>
             </div>
             <p class="text-neutral-600 text-xs leading-relaxed">
-              Perfusion AI is designed as a clinical reference and educational support system. It operates with strict document enclosure to prevent medical hallucination. In the operating room and intensive care unit, all clinical interventions, pharmaceutical administrations, and circuit configurations must adhere to institutional standard operating procedures (SOPs), surgical consensus, and medical device manufacturer guidelines.
+              Perfusion AI is designed as a clinical reference and educational support system. It uses indexed documents and citations to reduce unsupported claims. In the operating room and intensive care unit, all clinical interventions, pharmaceutical administrations, and circuit configurations must adhere to institutional standard operating procedures (SOPs), surgical consensus, and medical device manufacturer guidelines.
             </p>
           </div>
 
@@ -1466,6 +1461,6 @@
 
   <script src="config.js?v=3"></script>
   <script src="vendor/katex/katex.min.js"></script>
-  <script src="app.js?v=23"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>

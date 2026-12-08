@@ -1,7 +1,7 @@
 import pytest
 from schemas.chat import ChatRequest, ChatMessage, MCQRequest
 from generation.answer_generator import AnswerGenerator
-from generation.prompts import build_chat_messages
+from generation.prompts import build_chat_messages, requested_sentence_count
 from schemas.retrieval import RetrievedChunk
 
 
@@ -62,3 +62,20 @@ def test_build_chat_messages_triggers_comprehensive_directive():
     user_content = messages[1]["content"]
     assert "COMPREHENSIVE MULTI-PART / CLINICAL SCENARIO RESPONSE" in user_content
     assert "Address EVERY single question" in user_content
+
+
+@pytest.mark.parametrize("question,count", [
+    ("What is CPB? Answer in one sentence.", 1),
+    ("What controls CO2 during bypass? Answer in two sentences.", 2),
+])
+def test_explicit_sentence_limit_overrides_default_essay_format(question, count):
+    chunks = [RetrievedChunk(
+        chunk_id="chunk_1", document_id="doc_1", chunk_index=0,
+        source="Perfusion.pdf", page=1,
+        text="Sweep gas flow controls carbon dioxide removal during bypass.",
+        score=0.9, retrieval_method="hybrid",
+    )]
+    messages = build_chat_messages(question=question, retrieved_chunks=chunks)
+    assert requested_sentence_count(question) == count
+    assert f"EXACTLY {count} SENTENCE" in messages[1]["content"]
+    assert "No headings, lists" in messages[1]["content"]

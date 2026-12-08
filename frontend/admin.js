@@ -7,6 +7,7 @@ const dialog = document.querySelector("#dialog");
 const content = document.querySelector("#dialog-body");
 const toast = document.querySelector("#toast");
 const sessionHeaders = {"X-Perfusion-Session": "cookie"};
+let sessionRefreshPromise = null;
 const labels = ["Overview", "Study materials", "People", "Sign-ins", "Usage reports", "Recent activity", "Settings"];
 let active = "";
 let viewVersion = 0;
@@ -38,6 +39,14 @@ function notify(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toast.textContent = ""; }, 6000);
 }
+function refreshAdminSession() {
+  if (!sessionRefreshPromise) {
+    sessionRefreshPromise = fetch("/api/v1/auth/refresh", {
+      method:"POST", credentials:"same-origin", headers:{...sessionHeaders}
+    }).finally(() => { sessionRefreshPromise = null; });
+  }
+  return sessionRefreshPromise.then(response => response.clone());
+}
 async function api(path, body, method = body === undefined ? "GET" : "POST") {
   const options = {method, credentials:"same-origin", headers:{...sessionHeaders}};
   if (body !== undefined) {
@@ -49,6 +58,17 @@ async function api(path, body, method = body === undefined ? "GET" : "POST") {
     response = await fetch("/api/v1" + path, options);
   } catch {
     throw new Error("Couldn’t connect. Check your internet connection and try again.");
+  }
+  if (response.status === 401) {
+    let refreshed;
+    try { refreshed = await refreshAdminSession(); }
+    catch { throw new Error("Couldn’t connect. Check your internet connection and try again."); }
+    if (refreshed.ok) {
+      try { response = await fetch("/api/v1" + path, options); }
+      catch { throw new Error("Couldn’t connect. Check your internet connection and try again."); }
+    } else if (refreshed.status !== 401) {
+      throw new Error("Sign-in is temporarily unavailable. Please try again.");
+    }
   }
   if (response.status === 401) {
     location.replace("/app/");
@@ -218,33 +238,45 @@ function upload(files, tags, progress, status, replacement = "") {
     for (const file of files) form.append("files",file);
     form.append("categories",JSON.stringify(tags));
     if (replacement) form.append("replace",replacement);
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST","/api/v1/admin/documents/upload");
-    xhr.setRequestHeader("X-Perfusion-Session","cookie");
-    xhr.responseType = "json";
-    xhr.upload.onprogress = event => {
-      if (event.lengthComputable) progress.value = event.loaded / event.total;
-    };
-    xhr.upload.onload = () => {
-      progress.removeAttribute("value");
-      status.textContent = "File received. Preparing it for the library…";
-    };
-    xhr.onerror = () => reject(new Error("Check your connection and try again."));
-    xhr.onload = () => {
-      if (xhr.status===401) { location.replace("/app/"); return; }
-      if (xhr.status>=200 && xhr.status<300) resolve(xhr.response);
-      else if (xhr.status === 413) reject(new Error("The files are too large. Try uploading fewer or smaller files."));
-      else if (xhr.status === 422) reject(new Error("Choose a valid PDF or .docx file and check the categories."));
-      else {
-        const detail = xhr.response && (xhr.response.detail || xhr.response.message);
-        if (xhr.status === 503) {
-          reject(new Error(typeof detail === "string" && detail.trim() ? detail.trim() : "Durable storage is unavailable. Your upload was not saved."));
-        } else {
-          reject(new Error(typeof detail === "string" && detail.trim() && xhr.status < 500 ? detail.trim() : "The upload could not be saved. Please try again."));
+    let retried = false;
+    function send() {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST","/api/v1/admin/documents/upload");
+      xhr.setRequestHeader("X-Perfusion-Session","cookie");
+      xhr.responseType = "json";
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable) progress.value = event.loaded / event.total;
+      };
+      xhr.upload.onload = () => {
+        progress.removeAttribute("value");
+        status.textContent = "File received. Preparing it for the library…";
+      };
+      xhr.onerror = () => reject(new Error("Check your connection and try again."));
+      xhr.onload = async () => {
+        if (xhr.status===401 && !retried) {
+          retried = true;
+          try {
+            const refreshed = await refreshAdminSession();
+            if (refreshed.ok) { send(); return; }
+            if (refreshed.status !== 401) { reject(new Error("Sign-in is temporarily unavailable. Please try again.")); return; }
+          } catch { reject(new Error("Couldn’t connect. Check your internet connection and try again.")); return; }
         }
-      }
-    };
-    xhr.send(form);
+        if (xhr.status===401) { location.replace("/app/"); reject(new Error("Your session ended.")); return; }
+        if (xhr.status>=200 && xhr.status<300) resolve(xhr.response);
+        else if (xhr.status === 413) reject(new Error("The files are too large. Try uploading fewer or smaller files."));
+        else if (xhr.status === 422) reject(new Error("Choose a valid PDF or .docx file and check the categories."));
+        else {
+          const detail = xhr.response && (xhr.response.detail || xhr.response.message);
+          if (xhr.status === 503) {
+            reject(new Error(typeof detail === "string" && detail.trim() ? detail.trim() : "Durable storage is unavailable. Your upload was not saved."));
+          } else {
+            reject(new Error(typeof detail === "string" && detail.trim() && xhr.status < 500 ? detail.trim() : "The upload could not be saved. Please try again."));
+          }
+        }
+      };
+      xhr.send(form);
+    }
+    send();
   });
 }
 function uploader(doc) {

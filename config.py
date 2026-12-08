@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     )
     GEMINI_MODEL: str = Field(
         default="gemini-3.5-flash",
-        description="Primary Google Gemini model (e.g. gemini-3.5-flash, gemini-flash-latest, gemini-3.7-flash, gemini-3.8-flash, gemini-2.5-pro)"
+        description="Primary Google Gemini model (e.g. gemini-3.5-flash, gemini-3.5-flash-lite, gemini-2.5-pro)"
     )
     GEMINI_TEMPERATURE: float = Field(default=0.1, ge=0.0, le=2.0)
     GEMINI_MAX_TOKENS: int = Field(default=4096, ge=1, le=16384)
@@ -101,8 +101,11 @@ class Settings(BaseSettings):
     @classmethod
     def resolve_secret_key(cls, v: Any) -> str:
         """Ensure a non-empty, cryptographically secure persistent secret key is always present."""
-        if isinstance(v, str) and v.strip() and v.strip() not in ("your_strong_random_secret_key", "your_secret_key_here"):
-            return v.strip()
+        if isinstance(v, str) and v.strip():
+            key = v.strip()
+            if len(key) < 32 or key in ("your_strong_random_secret_key", "your_secret_key_here"):
+                raise ValueError("SECRET_KEY must be a private random value of at least 32 characters.")
+            return key
         return _get_or_create_persistent_secret()
 
     ADMIN_BOOTSTRAP_EMAIL: str = ""

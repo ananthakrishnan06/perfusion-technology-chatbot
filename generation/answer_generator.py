@@ -8,7 +8,7 @@ from schemas.chat import ChatMessage, ChatResponse, Citation, MCQItem, MCQOption
 from schemas.retrieval import RetrievedChunk
 from generation.groq_client import GroqClientWrapper, GroqError
 from generation.gemini_client import GeminiClientWrapper, GeminiError
-from generation.prompts import build_chat_messages, build_mcq_messages
+from generation.prompts import build_chat_messages, build_mcq_messages, requested_sentence_count
 from generation.exam_calibrator import detect_exam_marks, get_exam_configuration, ExamConfig
 
 logger = logging.getLogger(__name__)
@@ -291,6 +291,9 @@ class AnswerGenerator:
         cap = read_options().get("max_response_tokens")
         if cap:
             max_tokens = min(cap, max_tokens or cap)
+        sentence_count = requested_sentence_count(question) if not exam_config else None
+        if sentence_count:
+            max_tokens = min(max_tokens or 140 * sentence_count, 140 * sentence_count)
 
         raw_answer = self._generate_completion(
             messages=messages,
@@ -349,6 +352,9 @@ class AnswerGenerator:
         cap = read_options().get("max_response_tokens")
         if cap:
             max_tokens = min(cap, max_tokens or cap)
+        sentence_count = requested_sentence_count(question) if not exam_config else None
+        if sentence_count:
+            max_tokens = min(max_tokens or 140 * sentence_count, 140 * sentence_count)
 
         is_gemini_primary = read_options().get("primary_llm", self.primary_provider) == "gemini"
         first_client, first_name = (self.gemini_client, "Gemini") if is_gemini_primary else (self.groq_client, "Groq")

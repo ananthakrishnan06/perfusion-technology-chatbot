@@ -84,6 +84,15 @@ def format_context_passages(chunks: List[RetrievedChunk]) -> str:
     return "\n".join(formatted_parts)
 
 
+def requested_sentence_count(question: str) -> int | None:
+    import re
+    match = re.search(
+        r"\b(?:answer in|respond in|in|with)\s+(one|two|three|[1-3])\s+sentences?\b",
+        question.lower(),
+    )
+    return {"one": 1, "two": 2, "three": 3, "1": 1, "2": 2, "3": 3}[match.group(1)] if match else None
+
+
 def build_chat_messages(
     question: str,
     retrieved_chunks: List[RetrievedChunk],
@@ -132,16 +141,25 @@ def build_chat_messages(
         import re
         q_lower = clean_student_q.lower()
         is_complex = len(clean_student_q.split()) >= 30 or len(clean_student_q) >= 180 or "\n" in clean_student_q
+        sentence_count = requested_sentence_count(clean_student_q)
         is_short_lookup = bool(re.search(r"\b(in one line|one sentence|briefly|short answer|quick answer|what is the (?:normal|target)|value of|range of|dose of|ratio of)\b", q_lower))
         is_simple = bool(re.search(r"\b(simpler?|simplify|easier|beginner|layman|break(?: it)? down|explain like)\b", q_lower))
         is_study_format = bool(re.search(r"\b(viva|flashcards?|quiz|mcq|mnemonic|checklist|step[- ]by[- ]step|steps (?:for|to)|list (?:all|the))\b", q_lower))
         is_comparison = bool(re.search(r"\b(compare|comparison|versus|vs\.?|difference between|pros and cons|advantages and disadvantages)\b", q_lower))
 
-        if is_short_lookup and not is_complex:
+        if sentence_count:
+            count = sentence_count
+            directive = (
+                f"DIRECTIVE (EXACTLY {count} SENTENCE{'S' if count > 1 else ''}):\n"
+                "- Answer the question directly using only the supplied document excerpts.\n"
+                f"- Write exactly {count} complete sentence{'s' if count > 1 else ''}. No headings, lists, introductions, or extra paragraphs.\n"
+                "- Cite the supporting excerpts inline as [1], [2]. If the excerpts do not support an answer, say so in one sentence."
+            )
+        elif is_short_lookup and not is_complex:
             directive = (
                 "DIRECTIVE (CONCISE DIRECT LOOKUP):\n"
                 "- STRICT DOCUMENT CONFINEMENT: Answer EXCLUSIVELY from the provided document excerpts above. Do NOT use outside knowledge.\n"
-                "- DIRECTNESS: Answer the specific question in the very first sentence with exact numbers, units, and thresholds from the excerpts, adding at most 2–3 brief supporting bullets if helpful.\n"
+                "- DIRECTNESS: Answer the specific question in 1–2 sentences with exact numbers, units, and thresholds from the excerpts. Do not add bullets or headings.\n"
                 "- STRICT PURITY: Cite supporting excerpt numbers as [1], [2]. Omit unnecessary headings and word count notes."
             )
         elif is_simple:

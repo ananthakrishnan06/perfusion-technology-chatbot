@@ -168,6 +168,12 @@ Once your Vercel URL is live (e.g. `https://perfusion-ai.vercel.app`), update th
 - The default browser session limit is 30 days. If an existing `session_minutes` value was saved in admin settings, that value still controls the session lifetime. Set it to `43200` only if a 30-day policy is intended. Supabase session time limits and revoked sessions can end a login sooner.
 - After deployment, verify Google sign-in, page refresh, browser restart, expired access token recovery, logout, and user-specific chat history on the public Vercel domain.
 
+### 4. Production recovery after the December 2026 audit
+
+- Rotate the previously disclosed `SECRET_KEY` to a new random value of at least 32 characters. Store it as an Azure Container Apps secret and reference it from the `SECRET_KEY` environment variable. Coordinate the rotation before deploying code that rejects short signing keys. Existing locally signed sessions will need to sign in again; Supabase Google sessions use their own provider tokens.
+- Keep the admin setting `primary_llm` on `gemini`. Replace the rejected `GROQ_API_KEY` with a valid Groq key so Groq can serve as the secondary provider. `GROQ_BACKUP_API_KEY` is optional and requires a separate valid Groq credential.
+- Four legacy PDFs are indexed but their original bytes are missing from durable storage. From a trusted machine that has the original `pdfs/` files and `DATABASE_URL`, run `python -m scripts.backfill_legacy_pdfs` to inspect the dry-run plan. Use `--apply` only after checking the names, hashes, storage space, and intended records. Restart the Container App after the backfill so the originals are restored into its local document directory.
+
 ---
 
 ## Verification Checklist

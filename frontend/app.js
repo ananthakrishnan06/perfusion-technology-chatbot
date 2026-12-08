@@ -272,8 +272,8 @@ let backendHealthPollingTimer = null;
 let backendLoadingProgressInterval = null;
 
 function showBackendLoading(
-  title = "Backend is loading...",
-  desc = "Free cloud instances sleep after inactivity. Please hold on while the clinical server initializes (~30s)..."
+  title = "Connecting to the server...",
+  desc = "Please wait while the clinical service becomes available."
 ) {
   isBackendLoading = true;
   const banner = document.getElementById('backend-loading-banner');
@@ -1858,10 +1858,11 @@ async function checkBrowserSession() {
 
 async function initAuth() {
   if (!document.getElementById('auth-container')) return;
-  await fetchAuthConfig();
+  const configPromise = fetchAuthConfig();
 
   try {
     const me = await apiFetch('/api/v1/auth/me');
+    await configPromise;
     if (me.ok) {
       authCheckPending = false;
       setAuthenticatedUser(await me.json());
@@ -2617,7 +2618,7 @@ async function handleSignOut() {
 
   if (window.supabaseClient) {
     try {
-      await window.supabaseClient.auth.signOut();
+      await window.supabaseClient.auth.signOut({ scope: 'local' });
     } catch (e) {
       console.debug('Supabase client signOut note:', e);
     }

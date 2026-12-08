@@ -220,6 +220,14 @@ def test_persistent_secret_key():
     assert len(k1) >= 32
 
 
+def test_short_session_signing_key_is_rejected():
+    from pydantic import ValidationError
+    from config import Settings
+
+    with pytest.raises(ValidationError, match="SECRET_KEY must be a private random value"):
+        Settings(SECRET_KEY="predictable-application-secret")
+
+
 
 
 
