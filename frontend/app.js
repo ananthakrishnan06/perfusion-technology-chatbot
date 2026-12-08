@@ -2876,7 +2876,7 @@ async function loadConversationSession(convId, autoClose = true, autoSwitch = tr
     const chatMessages = document.getElementById('chat-messages');
     const res = await apiFetch(`/api/v1/conversations/${convId}`, {
       headers: getAuthHeaders(),
-      signal: AbortSignal.timeout(20000)
+      signal: AbortSignal.timeout(60000)
     });
     if (loadSeq !== conversationLoadSeq) return;
     if (res.status === 401 || res.status === 403 || res.status === 404) {
