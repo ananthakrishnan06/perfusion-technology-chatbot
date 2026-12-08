@@ -76,14 +76,28 @@ This repository is pre-configured for a decoupled production architecture:
 
 ---
 
-### Option B: Azure Container Apps / Docker Deployment
-1. Build and push container to Azure Container Registry (ACR) or Docker Hub:
+### Option B: Azure Container Apps / Docker Deployment (Recommended)
+1. Provision an Azure Resource Group, Azure Container Registry (ACR), and Container App (using Azure Cloud Shell or `az` CLI):
    ```bash
-   docker build -t perfusiongpt-backend:latest .
+   az group create --name perfusion-rg --location eastus
+   az acr create --resource-group perfusion-rg --name perfusionacr --sku Basic --admin-enabled true
+   az containerapp up \
+     --name perfusion-backend \
+     --resource-group perfusion-rg \
+     --location eastus \
+     --environment perfusion-env \
+     --source . \
+     --target-port 8080 \
+     --ingress external
    ```
-2. Create an **Azure Container App**:
-   - Ingress: `Enabled` (Accepting traffic from anywhere, target port `8000`).
-   - Environment variables: add the same secrets listed in Option A.
+   > **Note**: `Dockerfile` exposes port `8080` and runs `uvicorn` with `--proxy-headers`. Allocate at least **1.0 vCPU / 2.0 GiB RAM** for FAISS + ONNX embeddings (`BAAI/bge-small-en-v1.5`).
+2. Add the environment variables from Option A (omit `WEBSITES_PORT`) in **Azure Container App &rarr; Settings &rarr; Containers &rarr; Environment variables**.
+3. **Automated CI/CD (GitHub Actions)**:
+   This repo includes [`.github/workflows/deploy-azure-container-apps.yml`](.github/workflows/deploy-azure-container-apps.yml). To enable automatic deploys on push to `main`, add these **Repository Secrets** in GitHub (**Settings &rarr; Secrets and variables &rarr; Actions**):
+   - `AZURE_CREDENTIALS`: JSON output from `az ad sp create-for-rbac --name "perfusion-gh-deploy" --role contributor --scopes /subscriptions/<SUBSCRIPTION_ID>/resourceGroups/perfusion-rg --sdk-auth`
+   - `AZURE_ACR_NAME`: e.g. `perfusionacr`
+   - `AZURE_CONTAINER_APP_NAME`: e.g. `perfusion-backend`
+   - `AZURE_RESOURCE_GROUP`: e.g. `perfusion-rg`
 
 ---
 

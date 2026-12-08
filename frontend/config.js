@@ -1,7 +1,7 @@
 /**
  * Perfusion AI - Production Environment Configuration
  * 
- * BACKEND HOSTING: Render (https://perfusion-backend.onrender.com)
+ * BACKEND HOSTING: Azure Container Apps (https://perfusion-backend.thankfulbush-aa845dbb.centralindia.azurecontainerapps.io)
  * FRONTEND HOSTING: Vercel
  */
 

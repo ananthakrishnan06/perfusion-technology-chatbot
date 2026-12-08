@@ -12,19 +12,19 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://<your-azure-container-app>.azurecontainerapps.io/api/:path*"
+      "destination": "https://perfusion-backend.thankfulbush-aa845dbb.centralindia.azurecontainerapps.io/api/:path*"
     },
     {
       "source": "/health",
-      "destination": "https://<your-azure-container-app>.azurecontainerapps.io/health"
+      "destination": "https://perfusion-backend.thankfulbush-aa845dbb.centralindia.azurecontainerapps.io/health"
     },
     {
       "source": "/docs",
-      "destination": "https://<your-azure-container-app>.azurecontainerapps.io/docs"
+      "destination": "https://perfusion-backend.thankfulbush-aa845dbb.centralindia.azurecontainerapps.io/docs"
     },
     {
       "source": "/openapi.json",
-      "destination": "https://<your-azure-container-app>.azurecontainerapps.io/openapi.json"
+      "destination": "https://perfusion-backend.thankfulbush-aa845dbb.centralindia.azurecontainerapps.io/openapi.json"
     },
     {
       "source": "/app/:path*",
