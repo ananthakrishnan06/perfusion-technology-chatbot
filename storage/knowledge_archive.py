@@ -237,7 +237,7 @@ def update_categories_durably(service, doc_id, categories_dict, *, actor):
     return updated
 
 
-def restore_library(service, *, restore_files=True):
+def restore_library(service, *, restore_files=True, restore_existing=True):
     """Restore archived documents, chunks, vector embeddings, BM25 entries, and raw files from PostgreSQL."""
     factory = get_session_factory()
     if not factory:
@@ -268,6 +268,9 @@ def restore_library(service, *, restore_files=True):
         if not isinstance(metadata_json, dict):
             logger.error("Skipping archived document %s with missing or invalid metadata.", doc_id)
             summary["errors"] += 1
+            continue
+
+        if existing and not restore_existing:
             continue
 
         try:
