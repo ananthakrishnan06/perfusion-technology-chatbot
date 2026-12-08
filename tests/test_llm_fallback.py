@@ -1,5 +1,7 @@
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock
+import httpx
 import pytest
 from generation.gemini_client import (
     GeminiClientWrapper,
@@ -31,6 +33,25 @@ def test_gemini_client_wrapper_missing_key():
     client = GeminiClientWrapper(api_key="")
     with pytest.raises(GeminiConfigurationError):
         client.generate_chat_completion(messages=[{"role": "user", "content": "Hello"}])
+
+
+def test_gemini_stream_retries_lite_model_after_read_timeout(monkeypatch):
+    """A timeout before the first token should try Gemini Lite before Groq is needed."""
+    wrapper = GeminiClientWrapper(api_key="test-key", model="gemini-3.5-flash")
+    fake_client = MagicMock()
+    fake_client.models.generate_content_stream.side_effect = [
+        httpx.ReadTimeout("The read operation timed out."),
+        iter([SimpleNamespace(text="A grounded answer.")]),
+    ]
+    monkeypatch.setattr(wrapper, "_get_client", lambda: fake_client)
+    monkeypatch.setattr(wrapper, "_get_models_to_try", lambda: ["gemini-3.5-flash", "gemini-3.5-flash-lite"])
+
+    answer = "".join(wrapper.stream_chat_completion([{"role": "user", "content": "Explain sweep gas"}]))
+
+    assert answer == "A grounded answer."
+    assert [call.kwargs["model"] for call in fake_client.models.generate_content_stream.call_args_list] == [
+        "gemini-3.5-flash", "gemini-3.5-flash-lite"
+    ]
 
 
 def test_gemini_message_conversion():

@@ -1,6 +1,7 @@
 import logging
 import os
 from typing import Any, Dict, Generator, List, Optional, Tuple
+import httpx
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -239,7 +240,9 @@ class GeminiClientWrapper:
                 last_error = e
                 logger.warning(f"Gemini streaming error with model '{model_name}': {e}.")
                 code = getattr(e, "code", None)
-                if tokens_emitted or code not in (404, 429, 500, 502, 503, 504):
+                timed_out = isinstance(e, (TimeoutError, httpx.TimeoutException)) or "timed out" in str(e).lower()
+                retryable = code in (404, 429, 500, 502, 503, 504) or timed_out
+                if tokens_emitted or not retryable:
                     raise GeminiAPIError("Gemini could not complete the answer stream.") from e
 
         error_msg = f"Gemini streaming failed across models {models_to_try}: {last_error}"

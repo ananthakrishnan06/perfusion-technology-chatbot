@@ -72,6 +72,30 @@ def clean_generated_answer(text: str) -> str:
     return cleaned
 
 
+def limit_requested_sentences(answer: str, count: int | None) -> str:
+    """Keep an explicit short-answer request short even if the model adds sections."""
+    if not count or not answer.strip():
+        return answer
+    lines = []
+    for raw_line in answer.splitlines():
+        if re.match(r"^\s*#{1,6}\s+", raw_line):
+            continue
+        if re.fullmatch(r"\s*\*\*[^*]+\*\*\s*", raw_line):
+            continue
+        line = re.sub(r"^\s*(?:#{1,6}\s+|[-•*]\s+|\d+[.)]\s+)", "", raw_line).strip()
+        line = re.sub(
+            r"^\*{0,2}(?:Executive Clinical Summary|Clinical Summary|Summary|Answer):\*{0,2}\s*",
+            "", line, flags=re.IGNORECASE,
+        ).strip()
+        if line and not line.endswith(":"):
+            lines.append(line)
+    if not lines:
+        return answer
+    flattened = " ".join(lines)
+    parts = re.split(r"(?<=[.!?])\s+(?=(?:\*\*)?[A-Z])", flattened)
+    return " ".join(parts[:count]).strip()
+
+
 class AnswerGenerator:
     """
     Coordinates evidence-grounded answer generation, programmatic citation extraction,
@@ -310,6 +334,7 @@ class AnswerGenerator:
         citations = [] if is_insufficient else self.build_citations_from_chunks(retrieved_chunks)
 
         cleaned_answer = clean_generated_answer(raw_answer)
+        cleaned_answer = limit_requested_sentences(cleaned_answer, sentence_count)
 
         return ChatResponse(
             answer=cleaned_answer,

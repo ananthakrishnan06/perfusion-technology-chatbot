@@ -1,5 +1,5 @@
 import pytest
-from generation.answer_generator import clean_generated_answer
+from generation.answer_generator import clean_generated_answer, limit_requested_sentences
 
 
 def test_clean_generated_answer_removes_source_citations():
@@ -48,3 +48,18 @@ def test_clean_generated_answer_various_word_count_formats():
 def test_clean_generated_answer_empty_and_none():
     assert clean_generated_answer("") == ""
     assert clean_generated_answer(None) == ""
+
+
+def test_explicit_sentence_limit_discards_extra_sections():
+    raw = (
+        "**Executive Clinical Summary:** A falling reservoir level suggests inadequate venous drainage [1]. "
+        "This requires prompt assessment [2].\n\n"
+        "## Additional details\n- Cannula position can contribute [3]."
+    )
+    assert limit_requested_sentences(raw, 1) == (
+        "A falling reservoir level suggests inadequate venous drainage [1]."
+    )
+    assert limit_requested_sentences(raw, 2) == (
+        "A falling reservoir level suggests inadequate venous drainage [1]. "
+        "This requires prompt assessment [2]."
+    )

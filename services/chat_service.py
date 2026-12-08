@@ -7,7 +7,8 @@ from fastapi import HTTPException, status
 from config import settings
 from schemas.chat import ChatMessage, ChatRequest, ChatResponse, MCQRequest, MCQResponse, RetrievalMeta
 from retrieval.hybrid_search import HybridRetriever
-from generation.answer_generator import AnswerGenerator, clean_generated_answer, INSUFFICIENT_EVIDENCE_PHRASE
+from generation.answer_generator import AnswerGenerator, clean_generated_answer, limit_requested_sentences, INSUFFICIENT_EVIDENCE_PHRASE
+from generation.prompts import requested_sentence_count
 from generation.exam_calibrator import detect_exam_marks, get_exam_configuration
 from services.conversation_service import ConversationService
 from storage.db import is_db_configured
@@ -455,6 +456,8 @@ class ChatService:
                     return
 
         cleaned_answer = clean_generated_answer("".join(full_raw_answer))
+        if not exam_config:
+            cleaned_answer = limit_requested_sentences(cleaned_answer, requested_sentence_count(request.question))
         if not cleaned_answer.strip():
             _cleanup_empty_conv()
             yield f"data: {json.dumps({'type': 'error', 'error': 'Generated answer was empty. Please try again.'})}\n\n"

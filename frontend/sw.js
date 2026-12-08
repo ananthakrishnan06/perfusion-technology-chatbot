@@ -4,7 +4,7 @@
 // STRICT SECURITY POLICY: API calls, authentication tokens, private chat histories,
 // and user data are NEVER stored in CacheStorage.
 
-const CACHE_NAME = 'perfusion-ai-session-v27';
+const CACHE_NAME = 'perfusion-ai-session-v28';
 const SW_BASE = new URL('./', self.location.href).pathname;
 
 // Static Shell Assets to Pre-cache
