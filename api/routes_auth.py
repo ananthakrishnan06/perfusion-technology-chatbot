@@ -3,6 +3,7 @@ Authentication Router for Google Sign-In and User Session Management.
 Supports Google Identity Services (GSI) verification via Google tokeninfo API.
 """
 
+import base64
 import hashlib
 import hmac
 import json
@@ -51,6 +52,24 @@ SESSION_MAX_AGE_SECONDS = 7 * 24 * 3600
 
 # In-memory cache of revoked token hashes (SHA-256)
 REVOKED_TOKENS_MEM = set()
+# Short-TTL cache for non-revoked checks and verified Supabase user profiles
+_NON_REVOKED_CACHE = {}
+_SUPABASE_PROFILE_CACHE = {}
+_SUPABASE_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
+_TOKEN_CACHE_TTL_SECONDS = 60.0
+_NON_REVOKED_TTL_SECONDS = 30.0
+_MAX_TOKEN_CACHE_ENTRIES = 512
+
+
+def _get_supabase_client() -> httpx.AsyncClient:
+    """Reuse a pooled AsyncClient so Supabase auth checks avoid repeated TLS handshakes."""
+    global _SUPABASE_HTTP_CLIENT
+    if _SUPABASE_HTTP_CLIENT is None or _SUPABASE_HTTP_CLIENT.is_closed:
+        _SUPABASE_HTTP_CLIENT = httpx.AsyncClient(
+            timeout=10.0,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+    return _SUPABASE_HTTP_CLIENT
 
 # Rate limiting store for login attempts: ip -> list of timestamps
 LOGIN_ATTEMPTS = {}
@@ -66,6 +85,10 @@ def is_token_revoked(token: str) -> bool:
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     if token_hash in REVOKED_TOKENS_MEM:
         return True
+    now = time.monotonic()
+    cached_until = _NON_REVOKED_CACHE.get(token_hash)
+    if cached_until is not None and now < cached_until:
+        return False
 
     try:
         from storage.db import is_db_configured, get_session_factory
@@ -77,10 +100,14 @@ def is_token_revoked(token: str) -> bool:
                     found = db.query(RevokedToken).filter(RevokedToken.token_hash == token_hash).first()
                     if found:
                         REVOKED_TOKENS_MEM.add(token_hash)
+                        _NON_REVOKED_CACHE.pop(token_hash, None)
                         return True
     except Exception as e:
         logger.debug(f"DB check for revoked token: {e}")
 
+    if len(_NON_REVOKED_CACHE) >= _MAX_TOKEN_CACHE_ENTRIES:
+        _NON_REVOKED_CACHE.clear()
+    _NON_REVOKED_CACHE[token_hash] = now + _NON_REVOKED_TTL_SECONDS
     return False
 
 
@@ -90,6 +117,8 @@ def revoke_token(token: str):
         return
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     REVOKED_TOKENS_MEM.add(token_hash)
+    _NON_REVOKED_CACHE.pop(token_hash, None)
+    _SUPABASE_PROFILE_CACHE.pop(token_hash, None)
     try:
         from storage.db import is_db_configured, get_session_factory
         from storage.db_models import RevokedToken
@@ -205,6 +234,8 @@ def reset_rate_limits():
     """Reset rate limit caches (useful in test environments)."""
     LOGIN_ATTEMPTS.clear()
     REGISTER_ATTEMPTS.clear()
+    _NON_REVOKED_CACHE.clear()
+    _SUPABASE_PROFILE_CACHE.clear()
     try:
         from storage.db import is_db_configured, get_session_factory
         from storage.db_models import LoginRateLimit, RegisterRateLimit
@@ -334,15 +365,18 @@ async def supabase_request(
         headers["Authorization"] = f"Bearer {key}"
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.request(method, full_url, json=json_data, headers=headers)
-            try:
-                return resp.status_code, resp.json()
-            except Exception:
-                return resp.status_code, {"text": resp.text}
+        client = _get_supabase_client()
+        resp = await client.request(method, full_url, json=json_data, headers=headers)
+        try:
+            return resp.status_code, resp.json()
+        except Exception:
+            return resp.status_code, {"text": resp.text}
     except Exception as e:
         logger.error(f"Error contacting Supabase Auth at {full_url}: {e}")
         return 503, {"error": f"Supabase connection error: {str(e)}"}
+
+
+_ORIGINAL_SUPABASE_REQUEST = supabase_request
 
 
 from storage.admin_state import BOOTSTRAP_ID, enforce_session, read_options
@@ -453,9 +487,31 @@ async def resolve_user_from_token(token: str) -> Optional[UserProfile]:
                            role=("admin" if claims["sub"] == BOOTSTRAP_ID and email == settings.ADMIN_BOOTSTRAP_EMAIL.strip().lower()
                                  else account_role(email, claims["verified"], claims["role"])), token=token)
     if is_supabase_configured() and token.count(".") == 2:
+        can_cache = supabase_request is _ORIGINAL_SUPABASE_REQUEST
+        token_hash = hashlib.sha256(token.encode()).hexdigest() if can_cache else ""
+        if can_cache:
+            cached = _SUPABASE_PROFILE_CACHE.get(token_hash)
+            if cached and time.monotonic() < cached[0]:
+                return cached[1]
         code, user = await supabase_request("GET", "/user", bearer_token=token)
         if code == 200:
-            return supabase_profile(user, token)
+            profile = supabase_profile(user, token)
+            if can_cache:
+                ttl = _TOKEN_CACHE_TTL_SECONDS
+                issued = session_issued_at(token)
+                # Cap cache lifetime if JWT exp claim is closer than 60s
+                try:
+                    payload = token.split(".")[1]
+                    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+                    if isinstance(claims.get("exp"), (int, float)):
+                        ttl = min(ttl, max(0.0, float(claims["exp"]) - time.time()))
+                except Exception:
+                    pass
+                if ttl > 1.0:
+                    if len(_SUPABASE_PROFILE_CACHE) >= _MAX_TOKEN_CACHE_ENTRIES:
+                        _SUPABASE_PROFILE_CACHE.clear()
+                    _SUPABASE_PROFILE_CACHE[token_hash] = (time.monotonic() + ttl, profile)
+            return profile
     return None
 
 

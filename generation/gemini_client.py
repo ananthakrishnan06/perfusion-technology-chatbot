@@ -127,6 +127,19 @@ class GeminiClientWrapper:
 
         return system_instruction, contents
 
+    @staticmethod
+    def _build_config(types, config_kwargs: Dict[str, Any], model_name: str, *, streaming: bool = False, timeout: float = 25.0):
+        """Build per-model GenerateContentConfig, disabling slow reasoning on non-lite Flash models."""
+        kwargs = dict(config_kwargs)
+        if "flash" in model_name and "lite" not in model_name:
+            kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+        if streaming:
+            kwargs["http_options"] = types.HttpOptions(
+                timeout=int(min(timeout, 25) * 1000),
+                retry_options=types.HttpRetryOptions(attempts=1),
+            )
+        return types.GenerateContentConfig(**kwargs)
+
     def generate_chat_completion(
         self,
         messages: List[Dict[str, str]],
@@ -152,13 +165,12 @@ class GeminiClientWrapper:
         if response_format and response_format.get("type") in ("json_object", "json"):
             config_kwargs["response_mime_type"] = "application/json"
 
-        config = types.GenerateContentConfig(**config_kwargs)
-
         models_to_try = self._get_models_to_try()
         last_error = None
 
         for model_name in models_to_try:
             try:
+                config = self._build_config(types, config_kwargs, model_name)
                 response = client.models.generate_content(
                     model=model_name,
                     contents=contents,
@@ -206,20 +218,13 @@ class GeminiClientWrapper:
         if system_instruction:
             config_kwargs["system_instruction"] = system_instruction
 
-        config = types.GenerateContentConfig(
-            http_options=types.HttpOptions(
-                timeout=int(min(self.timeout, 25) * 1000),
-                retry_options=types.HttpRetryOptions(attempts=1),
-            ),
-            **config_kwargs,
-        )
-
         models_to_try = self._get_models_to_try()[:4]
         last_error = None
 
         for model_name in models_to_try:
             tokens_emitted = 0
             try:
+                config = self._build_config(types, config_kwargs, model_name, streaming=True, timeout=self.timeout)
                 response_stream = client.models.generate_content_stream(
                     model=model_name,
                     contents=contents,

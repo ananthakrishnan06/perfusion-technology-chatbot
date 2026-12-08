@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from api.pdf_preview import render_document_page
 from api.routes_auth import SESSION_MAX_AGE_SECONDS, get_optional_current_user, hash_password, require_admin, verify_password
-from storage.admin_state import BOOTSTRAP_ID, audit, options
+from storage.admin_state import BOOTSTRAP_ID, audit, invalidate_options_cache, options
 from storage.admin_models import AccountControl, AdminSetting, AppSession, AuditEvent, UsageEvent, utcnow
 from storage.db import get_db
 from storage.db_models import Conversation, Memory, Message, User
@@ -287,6 +287,7 @@ def update_settings(body: SystemSettings, admin=Depends(require_admin), db: Sess
             db.add(AdminSetting(name=key, value=value))
     audit(db, admin.sub, "settings_updated")
     db.commit()
+    invalidate_options_cache()
     return body
 
 
