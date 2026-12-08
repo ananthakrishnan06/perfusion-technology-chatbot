@@ -234,12 +234,16 @@ body {
 
 /* Smooth kinetic momentum scrolling on mobile devices */
 .overflow-y-auto,
-.overflow-x-auto,
 #chat-messages,
 #content-scroll-area,
 #conversations-list-container {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
+}
+
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: auto;
 }
 
 /* Mobile Virtual Keyboard Active State */
